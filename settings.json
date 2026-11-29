@@ -6,5 +6,6 @@
   "antiDeleteAuto": true,
   "viewOnceAuto": true,
   "ghostPrivacy": true,
+  "alwaysOnline": true,
   "ownerOnlyCommands": true
 }

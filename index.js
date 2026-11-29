@@ -79,6 +79,7 @@ function loadPersistentSettings() {
       if (typeof data.antiDeleteAuto === 'boolean') config.antiDeleteAuto = data.antiDeleteAuto;
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
       if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
+      if (typeof data.alwaysOnline === 'boolean') config.alwaysOnline = data.alwaysOnline;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
       console.log('💾 Loaded saved settings from settings.json (React:', config.autoReact, '| Anti-Delete Auto:', config.antiDeleteAuto, '| View-Once Auto:', config.viewOnceAuto, ')');
     }
@@ -97,6 +98,7 @@ function savePersistentSettings() {
       antiDeleteAuto: config.antiDeleteAuto ?? false,
       viewOnceAuto: config.viewOnceAuto ?? true,
       ghostPrivacy: config.ghostPrivacy ?? true,
+      alwaysOnline: config.alwaysOnline ?? true,
       ownerOnlyCommands: config.ownerOnlyCommands
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toSave, null, 2), 'utf8');
@@ -974,6 +976,7 @@ app.get('/health', (req, res) => {
       ghostAntiDelete: config.antiDeleteAuto,
       viewOnce: config.viewOnceAuto,
       ghostPrivacy: config.ghostPrivacy,
+      alwaysOnline: config.alwaysOnline,
       autoReact: config.autoReact,
       strictOwner: config.ownerOnlyCommands
     },
@@ -1262,7 +1265,7 @@ async function startBot() {
       logger: pino({ level: 'silent' }),
       auth: state,
       printQRInTerminal: false,
-      markOnlineOnConnect: false,
+      markOnlineOnConnect: true,
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
@@ -1338,6 +1341,16 @@ async function startBot() {
             .then(() => console.log('👻 [GHOST PRIVACY ACTIVE] Read Receipts = none (No Blue Ticks & Hidden Status Seen)'))
             .catch((e) => console.error('⚠️ Could not set ghostPrivacy:', e?.message || e));
         }
+        if (global.alwaysOnlineTimer) clearInterval(global.alwaysOnlineTimer);
+        if (config.alwaysOnline) {
+          sock.sendPresenceUpdate('available').catch(() => {});
+          console.log('🟢 [ALWAYS ONLINE 24/7 ACTIVE] Presence heartbeat started (every 20s)');
+        }
+        global.alwaysOnlineTimer = setInterval(() => {
+          if (config.alwaysOnline && connectedUser && sock) {
+            sock.sendPresenceUpdate('available').catch(() => {});
+          }
+        }, 20000);
       }
     });
 
@@ -2209,6 +2222,38 @@ async function startBot() {
             }
           }
 
+          // .online on / off (Always Online 24/7 Presence Toggle)
+          if (command === 'online' || command === 'alwaysonline') {
+            if (param === 'on' || param === '1') {
+              config.alwaysOnline = true;
+              savePersistentSettings();
+              try { await sock.sendPresenceUpdate('available'); } catch (e) {}
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🟢 *Always Online 24/7 is now ON!*\n\nAb aapka WhatsApp hamesha *Online* show karega (har 20s heartbeat active).' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else if (param === 'off' || param === '0') {
+              config.alwaysOnline = false;
+              savePersistentSettings();
+              try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {}
+              await sock.sendMessage(
+                remoteJid,
+                { text: '⚪ *Always Online 24/7 is now OFF!*\n\nAb normal Last Seen show hoga.' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🟢 *Always Online 24/7 Status:* ${config.alwaysOnline ? '🟢 ON (Always Online)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}online on\` ➔ Stay Online 24/7\n👉 \`${config.prefix}online off\` ➔ Turn OFF` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+          }
+
           // .ghost on / off or .bluetick off / on (Hide Blue Ticks + Hide Status Seen)
           if (command === 'ghost' || command === 'bluetick' || command === 'privacy') {
             const turnHideOn =
@@ -2348,13 +2393,15 @@ async function startBot() {
 │ 🔹 \`${config.prefix}react private on/off\` ➔ React in Private DM Toggle
 │ 🔹 \`${config.prefix}owner on/off\` ➔ Strict Owner Security Mode
 │ 🔹 \`${config.prefix}ghost on/off\` ➔ Hide Blue Ticks & Status Seen 👻
+│ 🔹 \`${config.prefix}online on/off\` ➔ Always Online 24/7 🟢
 │ 🔹 \`${config.prefix}ping\` ➔ Speed & RAM Stats
 └──────────────────────────
 
 ⚡ *Auto-React:* ${config.autoReact ? '🟢 Active' : '🔴 Disabled'}
 🗑️ *Auto Anti-Delete:* ${config.antiDeleteAuto ? '🟢 Active' : '🔴 Disabled'}
 🔓 *Auto View-Once:* ${config.viewOnceAuto ? '🟢 Active' : '🔴 Disabled'}
-👻 *Ghost Privacy (No Blue Tick):* ${config.ghostPrivacy ? '🟢 Active' : '🔴 Disabled'}`;
+👻 *Ghost Privacy (No Blue Tick):* ${config.ghostPrivacy ? '🟢 Active' : '🔴 Disabled'}
+🟢 *Always Online 24/7:* ${config.alwaysOnline ? '🟢 Active' : '🔴 Disabled'}`;
 
             try {
               await sock.sendMessage(remoteJid, { text: menuText }, isFromMe ? undefined : { quoted: msg });
