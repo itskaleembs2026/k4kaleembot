@@ -1434,14 +1434,17 @@ async function startBot() {
             console.error('⚠️ [ANTI-CALL] rejectCall error:', rErr?.message || rErr);
           }
 
-          // Send custom reply at most once per 60 seconds per caller
-          const lastSent = recentCallRejectMap.get(callerJid) || 0;
-          if (Date.now() - lastSent > 60000) {
-            recentCallRejectMap.set(callerJid, Date.now());
-            await sock.sendMessage(callerJid, {
-              text: `📵 *Auto Call Reject*\n\nSorry, abhi call receive nahi kar sakta — please text message chhor dein! 🙏\n\n— *Kaleem*`
-            }).catch(() => {});
+          // Deduplicate strictly per unique call.id so every new call gets rejected + replied
+          if (recentCallRejectMap.has(call.id)) continue;
+          recentCallRejectMap.set(call.id, Date.now());
+          if (recentCallRejectMap.size > 500) {
+            const firstKey = recentCallRejectMap.keys().next().value;
+            recentCallRejectMap.delete(firstKey);
           }
+
+          await sock.sendMessage(callerJid, {
+            text: `Sorry, abhi call receive nahi kar sakta — please text message chhor dein! 🙏\n\n— *Kaleem*`
+          }).catch(() => {});
         }
       } catch (e) {}
     });
