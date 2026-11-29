@@ -22,6 +22,7 @@ export const config = {
   viewOnceAuto: true, // Auto-send view once media to owner privately
   ghostPrivacy: true, // Hide Blue Ticks on seen messages & Hide Status Seen (Read Receipts = none)
   alwaysOnline: true, // Keep WhatsApp presence permanently Online 24/7
+  antiCall: true, // Auto-reject incoming WhatsApp calls with custom reply
   
   // Super Fast / Instant Reaction (0ms delay)
   minDelayMs: 0,

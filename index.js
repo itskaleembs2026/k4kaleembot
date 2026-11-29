@@ -80,6 +80,7 @@ function loadPersistentSettings() {
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
       if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
       if (typeof data.alwaysOnline === 'boolean') config.alwaysOnline = data.alwaysOnline;
+      if (typeof data.antiCall === 'boolean') config.antiCall = data.antiCall;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
       console.log('💾 Loaded saved settings from settings.json (React:', config.autoReact, '| Anti-Delete Auto:', config.antiDeleteAuto, '| View-Once Auto:', config.viewOnceAuto, ')');
     }
@@ -99,6 +100,7 @@ function savePersistentSettings() {
       viewOnceAuto: config.viewOnceAuto ?? true,
       ghostPrivacy: config.ghostPrivacy ?? true,
       alwaysOnline: config.alwaysOnline ?? true,
+      antiCall: config.antiCall ?? true,
       ownerOnlyCommands: config.ownerOnlyCommands
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toSave, null, 2), 'utf8');
@@ -370,6 +372,53 @@ async function sendAutoViewOnceToOwner(entry) {
 
 // ---------------- ⚡ REACTED MESSAGES DEDUPLICATION CACHE ----------------
 const reactedMessageIds = new Set();
+
+// ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
+const statusHistoryList = []; // Latest 40 statuses (newest first)
+const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
+const recentCallRejectMap = new Map(); // callerJid -> timestamp
+
+function cacheIncomingStatus(msg) {
+  try {
+    if (!msg?.message || !msg?.key?.id) return;
+    const participant = msg.key.participant || msg.key.participantAlt || msg.participant || '';
+    if (!participant) return;
+    const cleanPart = extractCleanNumber(participant);
+    const extracted = extractAnyMedia(msg.message);
+    const text = extractText(msg.message).trim();
+    if (!extracted && !text) return;
+
+    const statusEntry = {
+      id: msg.key.id,
+      participant,
+      cleanPart,
+      pushName: msg.pushName || (cleanPart ? `+${cleanPart}` : 'Contact'),
+      timestamp: msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now(),
+      mediaType: extracted?.type || null,
+      mediaMessage: extracted?.media || null,
+      rawMessage: msg.message,
+      caption: extracted?.caption || text || '',
+      mimetype: extracted?.mimetype || null,
+      fileName: extracted?.fileName || null,
+      text: text || extracted?.caption || ''
+    };
+
+    if (!statusHistoryList.some(s => s.id === statusEntry.id)) {
+      statusHistoryList.unshift(statusEntry);
+      if (statusHistoryList.length > 40) statusHistoryList.pop();
+    }
+
+    for (const k of [participant, cleanPart].filter(Boolean)) {
+      if (!statusBySender.has(k)) statusBySender.set(k, []);
+      const list = statusBySender.get(k);
+      if (!list.some(s => s.id === statusEntry.id)) {
+        list.unshift(statusEntry);
+        if (list.length > 15) list.pop();
+      }
+    }
+    console.log(`📥 [SILENT STATUS CACHED] From: ${statusEntry.pushName} (${cleanPart || participant}) | Type: ${statusEntry.mediaType || 'text'}`);
+  } catch (e) {}
+}
 
 // ---------------- 🗑️ DELETED MESSAGE & MEDIA RECOVERY SYSTEM ----------------
 const liveMessageStore = new Map(); // Key: `${remoteJid}:${msgId}`, `${msgId}`, `${cleanChat}:${msgId}` -> message info + buffer
@@ -977,6 +1026,7 @@ app.get('/health', (req, res) => {
       viewOnce: config.viewOnceAuto,
       ghostPrivacy: config.ghostPrivacy,
       alwaysOnline: config.alwaysOnline,
+      antiCall: config.antiCall,
       autoReact: config.autoReact,
       strictOwner: config.ownerOnlyCommands
     },
@@ -1369,6 +1419,33 @@ async function startBot() {
       } catch (err) {}
     });
 
+    // ---------------- 📵 AUTO CALL REJECT + CUSTOM REPLY ----------------
+    sock.ev.on('call', async (calls) => {
+      try {
+        if (!config.antiCall) return;
+        for (const call of calls) {
+          if (call.status !== 'offer') continue;
+          const callerJid = call.from || call.chatId;
+          if (!callerJid) continue;
+          try {
+            await sock.rejectCall(call.id, callerJid);
+            console.log(`📵 [ANTI-CALL] Auto-rejected call (${call.isVideo ? 'Video' : 'Voice'}) from ${callerJid}`);
+          } catch (rErr) {
+            console.error('⚠️ [ANTI-CALL] rejectCall error:', rErr?.message || rErr);
+          }
+
+          // Send custom reply at most once per 60 seconds per caller
+          const lastSent = recentCallRejectMap.get(callerJid) || 0;
+          if (Date.now() - lastSent > 60000) {
+            recentCallRejectMap.set(callerJid, Date.now());
+            await sock.sendMessage(callerJid, {
+              text: `📵 *Auto Call Reject*\n\nSorry, abhi call receive nahi kar sakta — please text message chhor dein! 🙏\n\n— *Kaleem*`
+            }).catch(() => {});
+          }
+        }
+      } catch (e) {}
+    });
+
     // ---------------- 👁️ VIEW-ONCE OPENED RECEIPT LISTENER ----------------
     sock.ev.on('message-receipt.update', async (receipts) => {
       try {
@@ -1398,9 +1475,13 @@ async function startBot() {
           }
 
           const remoteJid = msg.key.remoteJid;
+          if (remoteJid === 'status@broadcast') {
+            // Silently cache status without sending any read receipt!
+            cacheIncomingStatus(msg);
+            continue;
+          }
           if (
             !remoteJid ||
-            remoteJid === 'status@broadcast' ||
             remoteJid.endsWith('@broadcast') ||
             remoteJid.endsWith('@newsletter')
           ) {
@@ -2222,6 +2303,215 @@ async function startBot() {
             }
           }
 
+          // 📵 .anticall on / off (Auto Call Reject + Custom Reply)
+          if (command === 'anticall' || command === 'callblock') {
+            if (param === 'on' || param === '1') {
+              config.antiCall = true;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '📵 *Auto Call Reject is now ON!*\n\nAb koi bhi WhatsApp Voice/Video call karega to bot automatically reject kar ke custom message bhej dega.' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else if (param === 'off' || param === '0') {
+              config.antiCall = false;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '📞 *Auto Call Reject is now OFF!*\n\nAb calls normal receive hongi.' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `📵 *Auto Call Reject Status:* ${config.antiCall ? '🟢 ON' : '🔴 OFF'}\n\n👉 \`${config.prefix}anticall on\` ➔ Enable Auto-Reject\n👉 \`${config.prefix}anticall off\` ➔ Disable Auto-Reject` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+          }
+
+          // 🖼️ .dp / .getdp / .pp (Instant HD Profile Picture Viewer)
+          if (command === 'dp' || command === 'getdp' || command === 'pp' || command === 'profilepic') {
+            try {
+              const ctx = getContextInfo(msg.message);
+              const mentioned = ctx?.mentionedJid?.[0];
+              const quotedParticipant = ctx?.participant;
+              const typedDigits = query.replace(/\D/g, '');
+
+              let targetJid = remoteJid;
+              if (typedDigits.length >= 10) {
+                targetJid = `${typedDigits}@s.whatsapp.net`;
+              } else if (mentioned) {
+                targetJid = mentioned;
+              } else if (quotedParticipant) {
+                targetJid = quotedParticipant;
+              }
+
+              let ppUrl = null;
+              try {
+                ppUrl = await sock.profilePictureUrl(targetJid, 'image');
+              } catch (e1) {
+                try {
+                  ppUrl = await sock.profilePictureUrl(targetJid);
+                } catch (e2) {}
+              }
+
+              if (!ppUrl) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: '🔒 *HD DP nahi mili!*\n\nIs user ki Profile Picture private hai ya set nahi ki hui.' },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+
+              const cleanTarget = extractCleanNumber(targetJid);
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  image: { url: ppUrl },
+                  caption: `🖼️ *HD Profile Picture*\n👤 *Target:* ${cleanTarget ? `@${cleanTarget}` : targetJid}\n👑 *Fetched by Kaleem Bot*`,
+                  mentions: targetJid.endsWith('@s.whatsapp.net') || targetJid.endsWith('@lid') ? [targetJid] : []
+                },
+                isFromMe ? undefined : { quoted: msg }
+              );
+              console.log(`🖼️ [HD DP SENT] Target: ${targetJid}`);
+            } catch (dpErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `❌ DP fetch karne mein error: ${dpErr?.message || 'Unknown error'}` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+            }
+            continue;
+          }
+
+          // 📥 .status / .save / .savestatus (Silent Status Saver - Zero Seen Receipt!)
+          if (command === 'status' || command === 'save' || command === 'savestatus') {
+            try {
+              const ctx = getContextInfo(msg.message);
+              const quotedMsg = ctx?.quotedMessage;
+              const ownerTarget = sock?.user?.id ? `${sock.user.id.split(':')[0].replace(/\D/g, '')}@s.whatsapp.net` : '923267004137@s.whatsapp.net';
+
+              // Mode 1: List recent silently cached statuses (.status list)
+              if (param === 'list' || param === 'all') {
+                if (statusHistoryList.length === 0) {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { text: '📥 *Abhi koi recent Status cache nahi hua!*\n\nJaise hi koi contact naya Status lagayega, bot usay silently capture kar lega (bina seen show kiye). Phir `.status 1` ya `.save` se download kar lein!' },
+                    isFromMe ? undefined : { quoted: msg }
+                  ).catch(() => {});
+                  continue;
+                }
+                const lines = statusHistoryList.slice(0, 12).map((s, idx) => {
+                  const t = new Date(s.timestamp).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+                  const icon = s.mediaType === 'image' ? '🖼️' : s.mediaType === 'video' ? '🎬' : '📝';
+                  return `*${idx + 1}.* ${icon} *${s.pushName}* (${t})`;
+                });
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: `📥 *RECENT SILENT STATUSES* (Zero Seen 👻)\n\n${lines.join('\n')}\n\n👉 Download karne ke liye likhein: \`${config.prefix}status 1\` (ya koi bhi number)`
+                  },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+
+              let targetStatus = null;
+
+              // Mode 2: User replied directly to a Status message
+              if (quotedMsg) {
+                const ext = extractAnyMedia(quotedMsg);
+                const qText = extractText(quotedMsg).trim();
+                if (ext && ext.media && ext.type) {
+                  targetStatus = {
+                    pushName: ctx?.participant ? `@${extractCleanNumber(ctx.participant)}` : 'Status',
+                    participant: ctx?.participant || remoteJid,
+                    mediaType: ext.type,
+                    mediaMessage: ext.media,
+                    rawMessage: quotedMsg,
+                    caption: ext.caption || qText || '',
+                    mimetype: ext.mimetype,
+                    text: qText
+                  };
+                } else if (qText) {
+                  targetStatus = {
+                    pushName: ctx?.participant ? `@${extractCleanNumber(ctx.participant)}` : 'Status',
+                    participant: ctx?.participant || remoteJid,
+                    mediaType: null,
+                    text: qText
+                  };
+                }
+              }
+
+              // Mode 3: User passed an index (.status 1, .status 2)
+              if (!targetStatus && /^\d+$/.test(param)) {
+                const idx = parseInt(param, 10) - 1;
+                if (idx >= 0 && idx < statusHistoryList.length) {
+                  targetStatus = statusHistoryList[idx];
+                }
+              }
+
+              // Mode 4: In a private chat, grab that specific friend's latest status; otherwise grab global latest
+              if (!targetStatus) {
+                const cleanChat = extractCleanNumber(remoteJid);
+                const altClean = extractCleanNumber(msg.key.remoteJidAlt || '');
+                const senderStatuses =
+                  statusBySender.get(remoteJid) ||
+                  (cleanChat ? statusBySender.get(cleanChat) : null) ||
+                  (msg.key.remoteJidAlt ? statusBySender.get(msg.key.remoteJidAlt) : null) ||
+                  (altClean ? statusBySender.get(altClean) : null);
+
+                if (senderStatuses && senderStatuses.length > 0) {
+                  targetStatus = senderStatuses[0];
+                } else if (statusHistoryList.length > 0) {
+                  targetStatus = statusHistoryList[0];
+                }
+              }
+
+              if (!targetStatus) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ *Koi Status nahi mila!*\n\n👉 *Tareeqay:*\n1. Kisi bhi Status par reply kar ke \`${config.prefix}save\` likhein.\n2. \`${config.prefix}status list\` se recent statuses ki list dekhein aur \`${config.prefix}status 1\` se download karein.\n3. Kisi dost ki chat mein \`${config.prefix}status\` likhein.` },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+
+              const destJid = (command === 'save' || command === 'savestatus') ? ownerTarget : remoteJid;
+              const header = `📥 *SILENT STATUS SAVED* 👻\n👤 *From:* ${targetStatus.pushName}${targetStatus.caption ? `\n📝 *Caption:* ${targetStatus.caption}` : ''}`;
+
+              if (targetStatus.mediaType && (targetStatus.mediaMessage || targetStatus.rawMessage)) {
+                const buf = await downloadMedia(targetStatus.mediaMessage || targetStatus.rawMessage, targetStatus.mediaType);
+                if (!buf) {
+                  await sock.sendMessage(remoteJid, { text: '❌ Status media download nahi ho saka (expire ho chuka ho sakta hai).' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                  continue;
+                }
+                if (targetStatus.mediaType === 'image') {
+                  await sock.sendMessage(destJid, { image: buf, caption: header, mimetype: targetStatus.mimetype || 'image/jpeg' });
+                } else if (targetStatus.mediaType === 'video') {
+                  await sock.sendMessage(destJid, { video: buf, caption: header, mimetype: targetStatus.mimetype || 'video/mp4' });
+                } else if (targetStatus.mediaType === 'audio') {
+                  await sock.sendMessage(destJid, { text: header }).catch(() => {});
+                  await sock.sendMessage(destJid, { audio: buf, mimetype: targetStatus.mimetype || 'audio/mp4', ptt: true });
+                }
+                if (destJid !== remoteJid) {
+                  await sock.sendMessage(remoteJid, { text: '✅ Status silently aapke personal DM mein save kar diya gaya hai! 👻' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                }
+                console.log(`📥 [STATUS SAVED] From: ${targetStatus.pushName} -> ${destJid}`);
+              } else if (targetStatus.text) {
+                await sock.sendMessage(destJid, { text: `${header}\n\n💬 *Text:*\n"${targetStatus.text}"` });
+              }
+            } catch (stErr) {
+              await sock.sendMessage(remoteJid, { text: `❌ Status save error: ${stErr?.message || 'Unknown error'}` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+            }
+            continue;
+          }
+
           // .online on / off (Always Online 24/7 Presence Toggle)
           if (command === 'online' || command === 'alwaysonline') {
             if (param === 'on' || param === '1') {
@@ -2384,6 +2674,9 @@ async function startBot() {
 │ 🔹 \`${config.prefix}viewonce auto on/off\` ➔ Auto-Send View-Once to Owner DM
 │ 🔹 \`${config.prefix}deleterecovery\` ➔ Recover Deleted Msg & Media 🗑️
 │ 🔹 \`${config.prefix}antidelete on/off\` ➔ Realtime Auto-Recover in Chat
+│ 🔹 \`${config.prefix}status\` / \`${config.prefix}save\` ➔ Silent Status Saver 📥
+│ 🔹 \`${config.prefix}status list\` ➔ List Recent Silent Statuses 👻
+│ 🔹 \`${config.prefix}dp\` ➔ Instant HD Profile Picture 🖼️
 └──────────────────────────
 
 ┌── ⚙️ *SYSTEM & SETTINGS* ────────
@@ -2394,6 +2687,7 @@ async function startBot() {
 │ 🔹 \`${config.prefix}owner on/off\` ➔ Strict Owner Security Mode
 │ 🔹 \`${config.prefix}ghost on/off\` ➔ Hide Blue Ticks & Status Seen 👻
 │ 🔹 \`${config.prefix}online on/off\` ➔ Always Online 24/7 🟢
+│ 🔹 \`${config.prefix}anticall on/off\` ➔ Auto Call Reject + Reply 📵
 │ 🔹 \`${config.prefix}ping\` ➔ Speed & RAM Stats
 └──────────────────────────
 
@@ -2401,7 +2695,8 @@ async function startBot() {
 🗑️ *Auto Anti-Delete:* ${config.antiDeleteAuto ? '🟢 Active' : '🔴 Disabled'}
 🔓 *Auto View-Once:* ${config.viewOnceAuto ? '🟢 Active' : '🔴 Disabled'}
 👻 *Ghost Privacy (No Blue Tick):* ${config.ghostPrivacy ? '🟢 Active' : '🔴 Disabled'}
-🟢 *Always Online 24/7:* ${config.alwaysOnline ? '🟢 Active' : '🔴 Disabled'}`;
+🟢 *Always Online 24/7:* ${config.alwaysOnline ? '🟢 Active' : '🔴 Disabled'}
+📵 *Auto Call Reject:* ${config.antiCall ? '🟢 Active' : '🔴 Disabled'}`;
 
             try {
               await sock.sendMessage(remoteJid, { text: menuText }, isFromMe ? undefined : { quoted: msg });

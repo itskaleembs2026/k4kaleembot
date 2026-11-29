@@ -7,5 +7,6 @@
   "viewOnceAuto": true,
   "ghostPrivacy": true,
   "alwaysOnline": true,
+  "antiCall": true,
   "ownerOnlyCommands": true
 }
