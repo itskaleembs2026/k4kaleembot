@@ -2661,45 +2661,51 @@ async function startBot() {
             continue;
           }
 
-          // 📜 .menu / .help / .dashboard (Ultra Stylish Master Menu & Dashboard)
+          // 📜 .menu / .help / .dashboard (Ultra Stylish Organized Master Menu)
           if (command === 'help' || command === 'menu' || command === 'commands' || command === 'dashboard') {
+            const p = config.prefix;
             const menuText = `╔════════════════════════════╗
-  👑 *WHATSAPP SUPER BOT PRO* 👑
+   👑 *KALEEM SUPER BOT PRO* 👑
 ╚════════════════════════════╝
 
 👋 *Assalam o Alaikum, ${msg.pushName || 'Friend'}!*
-⚡ *Speed:* 0ms Ultra-Fast Latency
-📱 *Owner:* Kaleem Khan (923267004137)
-🔑 *Prefix:* [ \`${config.prefix}\` ]
+👤 *Owner:* Kaleem (923267004137)
+🔑 *Prefix:* [ \`${p}\` ]  •  ⚡ *0ms Latency*
 
-┌── 🗑️ *MEDIA & RECOVERY TOOLS* ───
-│ 🔹 \`${config.prefix}view\` ya \`${config.prefix}vo\` ➔ Unlock View-Once Media 🔓
-│ 🔹 \`${config.prefix}viewonce auto on/off\` ➔ Auto-Send View-Once to Owner DM
-│ 🔹 \`${config.prefix}deleterecovery\` ➔ Recover Deleted Msg & Media 🗑️
-│ 🔹 \`${config.prefix}antidelete on/off\` ➔ Realtime Auto-Recover in Chat
-│ 🔹 \`${config.prefix}status\` / \`${config.prefix}save\` ➔ Silent Status Saver 📥
-│ 🔹 \`${config.prefix}status list\` ➔ List Recent Silent Statuses 👻
-│ 🔹 \`${config.prefix}dp\` ➔ Instant HD Profile Picture 🖼️
-└──────────────────────────
+┌── 👻 *GHOST & PRIVACY FLEX* ────
+│ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
+│ • \`${p}online on / off\` ➔ Always Online 24/7 🟢
+│ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
+└──────────────────────────────
 
-┌── ⚙️ *SYSTEM & SETTINGS* ────────
-│ 🔹 \`${config.prefix}react on / off\` ➔ Master Auto-React Toggle
-│ 🔹 \`${config.prefix}react own on/off\` ➔ React to Own Messages
-│ 🔹 \`${config.prefix}react group on/off\` ➔ React in Groups Toggle
-│ 🔹 \`${config.prefix}react private on/off\` ➔ React in Private DM Toggle
-│ 🔹 \`${config.prefix}owner on/off\` ➔ Strict Owner Security Mode
-│ 🔹 \`${config.prefix}ghost on/off\` ➔ Hide Blue Ticks & Status Seen 👻
-│ 🔹 \`${config.prefix}online on/off\` ➔ Always Online 24/7 🟢
-│ 🔹 \`${config.prefix}anticall on/off\` ➔ Auto Call Reject + Reply 📵
-│ 🔹 \`${config.prefix}ping\` ➔ Speed & RAM Stats
-└──────────────────────────
+┌── 📥 *STATUS & MEDIA TOOLS* ────
+│ • \`${p}status list\` ➔ List Recent Silent Statuses
+│ • \`${p}status 1\` / \`${p}save\` ➔ Save HD Status Silently
+│ • \`${p}dp\` ➔ Instant HD Profile Picture 🖼️
+│ • \`${p}view\` / \`${p}vo\` ➔ Recover Chat Media / View-Once
+│ • \`${p}viewonce auto on / off\` ➔ Auto View-Once to DM
+└──────────────────────────────
 
-⚡ *Auto-React:* ${config.autoReact ? '🟢 Active' : '🔴 Disabled'}
-🗑️ *Auto Anti-Delete:* ${config.antiDeleteAuto ? '🟢 Active' : '🔴 Disabled'}
-🔓 *Auto View-Once:* ${config.viewOnceAuto ? '🟢 Active' : '🔴 Disabled'}
-👻 *Ghost Privacy (No Blue Tick):* ${config.ghostPrivacy ? '🟢 Active' : '🔴 Disabled'}
-🟢 *Always Online 24/7:* ${config.alwaysOnline ? '🟢 Active' : '🔴 Disabled'}
-📵 *Auto Call Reject:* ${config.antiCall ? '🟢 Active' : '🔴 Disabled'}`;
+┌── 🗑️ *ANTI-DELETE RECOVERY* ────
+│ • \`${p}deleterecovery\` ➔ Recover Deleted Msg & Media
+│ • \`${p}antidelete on / off\` ➔ Ghost Anti-Delete Shield
+└──────────────────────────────
+
+┌── ⚙️ *REACTIONS & SYSTEM* ──────
+│ • \`${p}react on / off\` ➔ Master Auto-React
+│ • \`${p}react own / group / private on / off\`
+│ • \`${p}owner on / off\` ➔ Strict Owner Lock 🔒
+│ • \`${p}unwarn\` / \`${p}unblock <num>\`
+│ • \`${p}ping\` ➔ Speed, Uptime & RAM Stats
+└──────────────────────────────
+
+📊 *LIVE STATUS:*
+• 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
+• 🟢 Always Online: ${config.alwaysOnline ? '🟢 ON' : '🔴 OFF'}
+• 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
+• 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
+• 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}
+• ⚡ Auto-React: ${config.autoReact ? '🟢 ON' : '🔴 OFF'}`;
 
             try {
               await sock.sendMessage(remoteJid, { text: menuText }, isFromMe ? undefined : { quoted: msg });
