@@ -6,8 +6,7 @@
   "antiDeleteAuto": true,
   "viewOnceAuto": true,
   "ghostPrivacy": true,
-  "stealthMode": true,
-  "alwaysOnline": false,
+  "alwaysOnline": true,
   "antiCall": true,
   "ownerOnlyCommands": true
 }

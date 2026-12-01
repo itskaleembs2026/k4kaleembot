@@ -21,8 +21,7 @@ export const config = {
   antiDeleteAuto: true, // Auto Anti-Delete Shield: Immediately reposts deleted messages so no one can Delete for Everyone!
   viewOnceAuto: true, // Auto-send view once media to owner privately
   ghostPrivacy: true, // Hide Blue Ticks on seen messages & Hide Status Seen (Read Receipts = none)
-  stealthMode: true, // Full Invisible Mode: Hide Online & Hide Last Seen completely
-  alwaysOnline: false, // Keep WhatsApp presence permanently Online 24/7 (disabled while stealthMode is ON)
+  alwaysOnline: true, // Keep WhatsApp presence permanently Online 24/7
   antiCall: true, // Auto-reject incoming WhatsApp calls with custom reply
   
   // Super Fast / Instant Reaction (0ms delay)
