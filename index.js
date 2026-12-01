@@ -79,6 +79,7 @@ function loadPersistentSettings() {
       if (typeof data.antiDeleteAuto === 'boolean') config.antiDeleteAuto = data.antiDeleteAuto;
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
       if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
+      if (typeof data.stealthMode === 'boolean') config.stealthMode = data.stealthMode;
       if (typeof data.alwaysOnline === 'boolean') config.alwaysOnline = data.alwaysOnline;
       if (typeof data.antiCall === 'boolean') config.antiCall = data.antiCall;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
@@ -99,7 +100,8 @@ function savePersistentSettings() {
       antiDeleteAuto: config.antiDeleteAuto ?? false,
       viewOnceAuto: config.viewOnceAuto ?? true,
       ghostPrivacy: config.ghostPrivacy ?? true,
-      alwaysOnline: config.alwaysOnline ?? true,
+      stealthMode: config.stealthMode ?? true,
+      alwaysOnline: config.alwaysOnline ?? false,
       antiCall: config.antiCall ?? true,
       ownerOnlyCommands: config.ownerOnlyCommands
     };
@@ -377,6 +379,7 @@ const reactedMessageIds = new Set();
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
 const recentCallRejectMap = new Map(); // callerJid -> timestamp
+const trackedUsersMap = new Map(); // jid / cleanNumber -> { jid, label, lastState, lastAlertAt }
 
 function cacheIncomingStatus(msg) {
   try {
@@ -1025,6 +1028,7 @@ app.get('/health', (req, res) => {
       ghostAntiDelete: config.antiDeleteAuto,
       viewOnce: config.viewOnceAuto,
       ghostPrivacy: config.ghostPrivacy,
+      stealthMode: config.stealthMode,
       alwaysOnline: config.alwaysOnline,
       antiCall: config.antiCall,
       autoReact: config.autoReact,
@@ -1315,7 +1319,7 @@ async function startBot() {
       logger: pino({ level: 'silent' }),
       auth: state,
       printQRInTerminal: false,
-      markOnlineOnConnect: true,
+      markOnlineOnConnect: Boolean(!config.stealthMode && config.alwaysOnline),
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
@@ -1386,18 +1390,25 @@ async function startBot() {
         console.log('✅ WhatsApp Super Bot Pro Connected Successfully!');
         console.log(`👑 Connected Account: ${sock.user?.id?.split(':')[0] || 'User'}`);
         loadViewOnceFromDisk();
-        if (config.ghostPrivacy) {
+        if (config.stealthMode) {
+          config.alwaysOnline = false;
+          sock.sendPresenceUpdate('unavailable').catch(() => {});
+          sock.updateLastSeenPrivacy('none').catch(() => {});
+          sock.updateOnlinePrivacy('match_last_seen').catch(() => {});
+          sock.updateReadReceiptsPrivacy('none').catch(() => {});
+          console.log('🥷 [STEALTH MODE ACTIVE] Online = HIDDEN | Last Seen = Nobody | Read Receipts = None');
+        } else if (config.ghostPrivacy) {
           sock.updateReadReceiptsPrivacy('none')
             .then(() => console.log('👻 [GHOST PRIVACY ACTIVE] Read Receipts = none (No Blue Ticks & Hidden Status Seen)'))
             .catch((e) => console.error('⚠️ Could not set ghostPrivacy:', e?.message || e));
         }
         if (global.alwaysOnlineTimer) clearInterval(global.alwaysOnlineTimer);
-        if (config.alwaysOnline) {
+        if (!config.stealthMode && config.alwaysOnline) {
           sock.sendPresenceUpdate('available').catch(() => {});
           console.log('🟢 [ALWAYS ONLINE 24/7 ACTIVE] Presence heartbeat started (every 20s)');
         }
         global.alwaysOnlineTimer = setInterval(() => {
-          if (config.alwaysOnline && connectedUser && sock) {
+          if (!config.stealthMode && config.alwaysOnline && connectedUser && sock) {
             sock.sendPresenceUpdate('available').catch(() => {});
           }
         }, 20000);
@@ -1417,6 +1428,46 @@ async function startBot() {
           }
         }
       } catch (err) {}
+    });
+
+    // ---------------- 👁️ LIVE ONLINE / TYPING PRESENCE TRACKER ----------------
+    sock.ev.on('presence.update', async ({ id, presences }) => {
+      try {
+        if (trackedUsersMap.size === 0 || !presences) return;
+        const ownerTarget = sock?.user?.id ? `${sock.user.id.split(':')[0].replace(/\D/g, '')}@s.whatsapp.net` : '923267004137@s.whatsapp.net';
+
+        for (const [pJid, pInfo] of Object.entries(presences)) {
+          const cleanP = extractCleanNumber(pJid);
+          const cleanId = extractCleanNumber(id);
+          const tracker =
+            trackedUsersMap.get(pJid) ||
+            trackedUsersMap.get(id) ||
+            (cleanP ? trackedUsersMap.get(cleanP) : null) ||
+            (cleanId ? trackedUsersMap.get(cleanId) : null);
+
+          if (!tracker) continue;
+          const state = pInfo?.lastKnownPresence;
+          if (!state || state === tracker.lastState) continue;
+
+          // Avoid spamming alerts faster than once per 8 seconds for the same user
+          if (Date.now() - (tracker.lastAlertAt || 0) < 8000 && state === 'available') continue;
+          tracker.lastState = state;
+          tracker.lastAlertAt = Date.now();
+
+          const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+          const stateLabel =
+            state === 'available' ? '🟢 *ONLINE aaya hai!*' :
+            state === 'composing' ? '✍️ *Typing kar raha hai...*' :
+            state === 'recording' ? '🎙️ *Voice note record kar raha hai...*' :
+            state === 'unavailable' ? '⚪ *OFFLINE gaya hai*' :
+            `ℹ️ *${state}*`;
+
+          await sock.sendMessage(ownerTarget, {
+            text: `👁️ *[LIVE TRACKER ALERT]*\n👤 *User:* ${tracker.label}\n📡 *Status:* ${stateLabel}\n🕒 *Time:* ${timeStr}`
+          }).catch(() => {});
+          console.log(`👁️ [TRACKER] ${tracker.label} -> ${state}`);
+        }
+      } catch (e) {}
     });
 
     // ---------------- 📵 AUTO CALL REJECT + CUSTOM REPLY ----------------
@@ -2515,10 +2566,108 @@ async function startBot() {
             continue;
           }
 
+          // 🥷 .stealth on / off (Full Invisible Mode: Hide Online + Hide Last Seen + No Blue Ticks)
+          if (command === 'stealth' || command === 'invisible' || command === 'hidelastseen') {
+            if (param === 'on' || param === '1') {
+              config.stealthMode = true;
+              config.alwaysOnline = false;
+              config.ghostPrivacy = true;
+              savePersistentSettings();
+              try {
+                await sock.sendPresenceUpdate('unavailable');
+                await sock.updateLastSeenPrivacy('none');
+                await sock.updateOnlinePrivacy('match_last_seen');
+                await sock.updateReadReceiptsPrivacy('none');
+              } catch (e) {}
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🥷 *Full Stealth Mode is now ON!*\n\n✅ Aapka *Online* kisi ko show nahi hoga\n✅ Aapka *Last Seen* sab se hidden hai (`Nobody`)\n✅ *Blue Ticks* & *Status Seen* bhi hidden hain' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else if (param === 'off' || param === '0') {
+              config.stealthMode = false;
+              savePersistentSettings();
+              try {
+                await sock.updateLastSeenPrivacy('contacts');
+                await sock.updateOnlinePrivacy('all');
+              } catch (e) {}
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🔓 *Stealth Mode is now OFF!*\n\nAb aapka Last Seen (`Contacts`) aur Online normal ho gaya hai.' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🥷 *Stealth Mode Status:* ${config.stealthMode ? '🟢 ON (100% Invisible)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}stealth on\` ➔ Hide Online + Last Seen + Blue Ticks\n👉 \`${config.prefix}stealth off\` ➔ Restore Normal Privacy` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+          }
+
+          // 👁️ .track / .spy (Live Online / Typing Tracker -> Alerts to Owner DM)
+          if (command === 'track' || command === 'spy' || command === 'onlinecheck') {
+            if (param === 'list') {
+              const unique = new Map();
+              for (const t of trackedUsersMap.values()) unique.set(t.jid, t);
+              if (unique.size === 0) {
+                await sock.sendMessage(remoteJid, { text: '👁️ *Abhi koi user track nahi ho raha!*\n\nKisi chat mein `.track` ya `.track 923xxxxxxxxx` likhein.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              const listLines = Array.from(unique.values()).map((t, i) => `*${i + 1}.* ${t.label} (Last: ${t.lastState || 'waiting...'})`);
+              await sock.sendMessage(remoteJid, { text: `👁️ *ACTIVE LIVE TRACKERS:*\n\n${listLines.join('\n')}\n\n👉 Sab band karne ke liye: \`${config.prefix}track clear\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+
+            if (param === 'clear' || param === 'stopall') {
+              trackedUsersMap.clear();
+              await sock.sendMessage(remoteJid, { text: '✅ Tamam live trackers band kar diye gaye hain.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+
+            const ctx = getContextInfo(msg.message);
+            const mentioned = ctx?.mentionedJid?.[0];
+            const quotedPart = ctx?.participant;
+            const digits = query.replace(/\D/g, '');
+            const targetJid =
+              digits.length >= 10 ? `${digits}@s.whatsapp.net` :
+              mentioned ? mentioned :
+              quotedPart ? quotedPart :
+              remoteJid;
+            const cleanTarget = extractCleanNumber(targetJid);
+
+            if (param === 'off' || param === 'stop') {
+              trackedUsersMap.delete(targetJid);
+              if (cleanTarget) trackedUsersMap.delete(cleanTarget);
+              await sock.sendMessage(remoteJid, { text: `✅ Tracking stopped for *${cleanTarget || targetJid}*.` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+
+            const label = cleanTarget ? `+${cleanTarget}` : targetJid;
+            const entry = { jid: targetJid, label, lastState: null, lastAlertAt: 0 };
+            trackedUsersMap.set(targetJid, entry);
+            if (cleanTarget) trackedUsersMap.set(cleanTarget, entry);
+
+            try {
+              await sock.presenceSubscribe(targetJid);
+            } catch (e) {}
+
+            await sock.sendMessage(
+              remoteJid,
+              { text: `👁️ *Live Tracker Started!*\n\n👤 *Target:* ${label}\n📡 Jaise hi yeh user *Online*, *Typing*, ya *Offline* hoga — aapke personal DM mein instant alert aa jayega!\n\n👉 Band karne ke liye: \`${config.prefix}track off\`` },
+              isFromMe ? undefined : { quoted: msg }
+            ).catch(() => {});
+            continue;
+          }
+
           // .online on / off (Always Online 24/7 Presence Toggle)
           if (command === 'online' || command === 'alwaysonline') {
             if (param === 'on' || param === '1') {
               config.alwaysOnline = true;
+              config.stealthMode = false;
               savePersistentSettings();
               try { await sock.sendPresenceUpdate('available'); } catch (e) {}
               await sock.sendMessage(
@@ -2673,7 +2822,9 @@ async function startBot() {
 🔑 *Prefix:* [ \`${p}\` ]  •  ⚡ *0ms Latency*
 
 ┌── 👻 *GHOST & PRIVACY FLEX* ────
+│ • \`${p}stealth on / off\` ➔ Hide Online & Last Seen 🥷
 │ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
+│ • \`${p}track\` / \`${p}track off\` ➔ Live Online Tracker 👁️
 │ • \`${p}online on / off\` ➔ Always Online 24/7 🟢
 │ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
 └──────────────────────────────
@@ -2700,6 +2851,7 @@ async function startBot() {
 └──────────────────────────────
 
 📊 *LIVE STATUS:*
+• 🥷 Stealth (Hide Online): ${config.stealthMode ? '🟢 ON' : '🔴 OFF'}
 • 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
 • 🟢 Always Online: ${config.alwaysOnline ? '🟢 ON' : '🔴 OFF'}
 • 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
