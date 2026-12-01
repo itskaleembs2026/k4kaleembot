@@ -4,6 +4,7 @@
   "reactInPrivate": true,
   "reactToOwnMessages": false,
   "antiDeleteAuto": true,
+  "antiEdit": true,
   "viewOnceAuto": true,
   "ghostPrivacy": true,
   "stealthMode": false,

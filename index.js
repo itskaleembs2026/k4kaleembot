@@ -77,6 +77,7 @@ function loadPersistentSettings() {
       if (typeof data.reactInPrivate === 'boolean') config.reactInPrivate = data.reactInPrivate;
       if (typeof data.reactToOwnMessages === 'boolean') config.reactToOwnMessages = data.reactToOwnMessages;
       if (typeof data.antiDeleteAuto === 'boolean') config.antiDeleteAuto = data.antiDeleteAuto;
+      if (typeof data.antiEdit === 'boolean') config.antiEdit = data.antiEdit;
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
       if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
       if (typeof data.stealthMode === 'boolean') config.stealthMode = data.stealthMode;
@@ -99,6 +100,7 @@ function savePersistentSettings() {
       reactInPrivate: config.reactInPrivate ?? true,
       reactToOwnMessages: config.reactToOwnMessages ?? false,
       antiDeleteAuto: config.antiDeleteAuto ?? false,
+      antiEdit: config.antiEdit ?? true,
       viewOnceAuto: config.viewOnceAuto ?? true,
       ghostPrivacy: config.ghostPrivacy ?? true,
       stealthMode: config.stealthMode ?? false,
@@ -530,6 +532,65 @@ async function sendAntiDeleteAlert(chatKey, cached) {
     console.log(`🛡️ [GHOST ANTI-DELETE] Recovered deleted message from ${senderName} in ${chatLabel} sent exclusively to Owner DM`);
   } catch (e) {
     console.error('Error in sendAntiDeleteAlert:', e.message);
+  }
+}
+
+const recentEditAlertSet = new Set();
+
+async function handleEditedMessage(origId, targetJid, senderJid, newText, pushName = '') {
+  try {
+    if (!origId || !newText) return;
+    const dedupKey = `${origId}:${newText}`;
+    if (recentEditAlertSet.has(dedupKey)) return;
+    recentEditAlertSet.add(dedupKey);
+    if (recentEditAlertSet.size > 500) {
+      const first = recentEditAlertSet.values().next().value;
+      recentEditAlertSet.delete(first);
+    }
+
+    let cached = null;
+    if (targetJid && liveMessageStore.has(`${targetJid}:${origId}`)) {
+      cached = liveMessageStore.get(`${targetJid}:${origId}`);
+    } else if (liveMessageStore.has(origId)) {
+      cached = liveMessageStore.get(origId);
+    } else {
+      for (const [k, v] of liveMessageStore.entries()) {
+        if (v.id === origId || k.endsWith(`:${origId}`)) {
+          cached = v;
+          break;
+        }
+      }
+    }
+
+    const oldText = cached?.text || '(Original message bot connect hone se pehle ka tha)';
+    if (cached) cached.text = newText;
+
+    const isSenderOwner = cached?.fromMe || (senderJid && senderJid.includes('923267004137'));
+    if (!config.antiEdit || isSenderOwner) return;
+    if (oldText.trim() === newText.trim()) return;
+
+    const ownerJid = sock?.user?.id ? `${sock.user.id.split(':')[0].replace(/\D/g, '')}@s.whatsapp.net` : '923267004137@s.whatsapp.net';
+    const partJid = cached?.participant || senderJid || targetJid;
+    const cleanPart = extractCleanNumber(partJid);
+    const cleanChat = extractCleanNumber(targetJid);
+    const senderName = cached?.pushName || pushName || (cleanPart ? `@${cleanPart}` : 'User');
+    const isGroup = targetJid && targetJid.endsWith('@g.us');
+    const chatLabel = isGroup ? `Group (${targetJid})` : `DM (${cleanChat || targetJid})`;
+    const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const mentions = partJid ? [partJid] : [];
+
+    await sock.sendMessage(ownerJid, {
+      text: `✏️ *[GHOST ANTI-EDIT CAPTURED]*\n` +
+            `👤 *From:* ${senderName} (${cleanPart ? `@${cleanPart}` : ''})\n` +
+            `📍 *Chat:* ${chatLabel}\n` +
+            `🕒 *Edited At:* ${timeStr}\n\n` +
+            `📜 *Original Message:*\n"${oldText}"\n\n` +
+            `✏️ *Edited To:*\n"${newText}"`,
+      mentions
+    }).catch(() => {});
+    console.log(`✏️ [GHOST ANTI-EDIT] Captured edit from ${senderName} in ${chatLabel}`);
+  } catch (e) {
+    console.error('Error in handleEditedMessage:', e?.message || e);
   }
 }
 
@@ -1053,6 +1114,7 @@ app.get('/health', (req, res) => {
     },
     features: {
       ghostAntiDelete: config.antiDeleteAuto,
+      antiEdit: config.antiEdit,
       viewOnce: config.viewOnceAuto,
       ghostPrivacy: config.ghostPrivacy,
       stealthMode: config.stealthMode,
@@ -1542,6 +1604,22 @@ async function startBot() {
           const unwrapped = unwrapMessage(msg.message) || {};
           const text = extractText(msg.message);
           const trimmedText = text.trim();
+
+          // ---------------- ✏️ 0. DETECT EDITED MESSAGES (GHOST ANTI-EDIT) ----------------
+          const editedProto =
+            msg.message?.editedMessage?.message?.protocolMessage ||
+            msg.message?.ephemeralMessage?.message?.editedMessage?.message?.protocolMessage ||
+            (msg.message?.protocolMessage?.editedMessage ? msg.message.protocolMessage : null);
+
+          if (editedProto && editedProto.editedMessage && editedProto.key?.id) {
+            const origId = editedProto.key.id;
+            const targetJid = editedProto.key.remoteJid || remoteJid;
+            const newEditedText = extractText(editedProto.editedMessage).trim();
+            if (!isFromMe && newEditedText) {
+              handleEditedMessage(origId, targetJid, editedProto.key.participant || senderJid, newEditedText, msg.pushName || '').catch(() => {});
+            }
+            continue;
+          }
 
           // ---------------- 🗑️ 1. DETECT REVOKED / DELETED MESSAGES (PRIORITY #1) ----------------
           const protocolMsg =
@@ -2554,6 +2632,36 @@ async function startBot() {
             continue;
           }
 
+          // ✏️ .antiedit on / off (Ghost Anti-Edit Shield)
+          if (command === 'antiedit' || command === 'editrecovery') {
+            if (param === 'on' || param === '1') {
+              config.antiEdit = true;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '✏️ *Ghost Anti-Edit is now ON!*\n\nAb koi bhi message bhej kar Edit karega to uska **Original** aur **New Edited** message dono chupke se aapke personal DM mein aa jayenge! 👑' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else if (param === 'off' || param === '0') {
+              config.antiEdit = false;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🔴 *Ghost Anti-Edit is now OFF!*' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            } else {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `✏️ *Ghost Anti-Edit Status:* ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}\n\n👉 \`${config.prefix}antiedit on\` ➔ Enable\n👉 \`${config.prefix}antiedit off\` ➔ Disable` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+          }
+
           // ⚡ .trigger (Custom Keyword Auto-Replies: add | del | list | on | off | clear)
           if (command === 'trigger' || command === 'triggers' || command === 'autoreply') {
             const sub = (args[1] || '').toLowerCase();
@@ -2847,9 +2955,10 @@ async function startBot() {
 │ • \`${p}viewonce auto on / off\` ➔ Auto View-Once to DM
 └──────────────────────────────
 
-┌── 🗑️ *ANTI-DELETE RECOVERY* ────
+┌── 🗑️ *ANTI-DELETE & EDIT* ──────
 │ • \`${p}deleterecovery\` ➔ Recover Deleted Msg & Media
 │ • \`${p}antidelete on / off\` ➔ Ghost Anti-Delete Shield
+│ • \`${p}antiedit on / off\` ➔ Ghost Anti-Edit Shield ✏️
 └──────────────────────────────
 
 ┌── ⚙️ *REACTIONS & SYSTEM* ──────
@@ -2869,6 +2978,7 @@ async function startBot() {
 • 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
 • ⚡ Custom Triggers: ${config.triggersEnabled ? `🟢 ON (${customTriggersMap.size})` : '🔴 OFF'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
+• ✏️ Anti-Edit: ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}
 • 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}
 • ⚡ Auto-React: ${config.autoReact ? '🟢 ON' : '🔴 OFF'}`;
 

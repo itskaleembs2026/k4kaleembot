@@ -19,6 +19,7 @@ export const config = {
   reactInGroups: true, // React to group messages
   reactInPrivate: true, // React to private 1-on-1 chats
   antiDeleteAuto: true, // Auto Anti-Delete Shield: Immediately reposts deleted messages so no one can Delete for Everyone!
+  antiEdit: true, // Ghost Anti-Edit: Privately logs original + edited messages to Owner DM
   viewOnceAuto: true, // Auto-send view once media to owner privately
   ghostPrivacy: true, // Hide Blue Ticks on seen messages & Hide Status Seen (Read Receipts = none)
   stealthMode: false, // Full Invisible Mode: Hide Online & Hide Last Seen (.stealth on/off)
