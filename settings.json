@@ -9,5 +9,6 @@
   "stealthMode": false,
   "alwaysOnline": true,
   "antiCall": true,
+  "triggersEnabled": true,
   "ownerOnlyCommands": true
 }

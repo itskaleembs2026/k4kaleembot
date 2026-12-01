@@ -24,6 +24,7 @@ export const config = {
   stealthMode: false, // Full Invisible Mode: Hide Online & Hide Last Seen (.stealth on/off)
   alwaysOnline: true, // Keep WhatsApp presence permanently Online 24/7
   antiCall: true, // Auto-reject incoming WhatsApp calls with custom reply
+  triggersEnabled: true, // Custom keyword auto-replies (.trigger add word | reply)
   
   // Super Fast / Instant Reaction (0ms delay)
   minDelayMs: 0,

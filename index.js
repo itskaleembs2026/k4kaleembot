@@ -82,6 +82,7 @@ function loadPersistentSettings() {
       if (typeof data.stealthMode === 'boolean') config.stealthMode = data.stealthMode;
       if (typeof data.alwaysOnline === 'boolean') config.alwaysOnline = data.alwaysOnline;
       if (typeof data.antiCall === 'boolean') config.antiCall = data.antiCall;
+      if (typeof data.triggersEnabled === 'boolean') config.triggersEnabled = data.triggersEnabled;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
       console.log('💾 Loaded saved settings from settings.json (React:', config.autoReact, '| Anti-Delete Auto:', config.antiDeleteAuto, '| View-Once Auto:', config.viewOnceAuto, ')');
     }
@@ -103,6 +104,7 @@ function savePersistentSettings() {
       stealthMode: config.stealthMode ?? false,
       alwaysOnline: config.alwaysOnline ?? true,
       antiCall: config.antiCall ?? true,
+      triggersEnabled: config.triggersEnabled ?? true,
       ownerOnlyCommands: config.ownerOnlyCommands
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toSave, null, 2), 'utf8');
@@ -374,6 +376,32 @@ async function sendAutoViewOnceToOwner(entry) {
 
 // ---------------- ⚡ REACTED MESSAGES DEDUPLICATION CACHE ----------------
 const reactedMessageIds = new Set();
+
+// ---------------- ⚡ CUSTOM KEYWORD TRIGGERS (.trigger) ----------------
+const TRIGGERS_FILE = path.resolve(__dirname, 'triggers.json');
+const customTriggersMap = new Map(); // lowercase keyword -> reply text
+
+function loadCustomTriggers() {
+  try {
+    if (fs.existsSync(TRIGGERS_FILE)) {
+      const data = JSON.parse(fs.readFileSync(TRIGGERS_FILE, 'utf8'));
+      customTriggersMap.clear();
+      for (const [k, v] of Object.entries(data || {})) {
+        if (k && typeof v === 'string') customTriggersMap.set(k.toLowerCase().trim(), v);
+      }
+      console.log(`⚡ [TRIGGERS] Loaded ${customTriggersMap.size} custom keyword triggers`);
+    }
+  } catch (e) {}
+}
+
+function saveCustomTriggers() {
+  try {
+    const obj = {};
+    for (const [k, v] of customTriggersMap.entries()) obj[k] = v;
+    fs.writeFileSync(TRIGGERS_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  } catch (e) {}
+}
+loadCustomTriggers();
 
 // ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
 const statusHistoryList = []; // Latest 40 statuses (newest first)
@@ -1030,6 +1058,7 @@ app.get('/health', (req, res) => {
       stealthMode: config.stealthMode,
       alwaysOnline: config.alwaysOnline,
       antiCall: config.antiCall,
+      triggersEnabled: config.triggersEnabled,
       autoReact: config.autoReact,
       strictOwner: config.ownerOnlyCommands
     },
@@ -2525,6 +2554,84 @@ async function startBot() {
             continue;
           }
 
+          // ⚡ .trigger (Custom Keyword Auto-Replies: add | del | list | on | off | clear)
+          if (command === 'trigger' || command === 'triggers' || command === 'autoreply') {
+            const sub = (args[1] || '').toLowerCase();
+            const rest = rawCommand.slice(command.length).trim().slice(sub.length).trim();
+
+            if (sub === 'on' || sub === '1') {
+              config.triggersEnabled = true;
+              savePersistentSettings();
+              await sock.sendMessage(remoteJid, { text: '⚡ *Custom Triggers are now ON!*\n\nSaved keywords par bot foran aapka exact reply bhejega.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+            if (sub === 'off' || sub === '0') {
+              config.triggersEnabled = false;
+              savePersistentSettings();
+              await sock.sendMessage(remoteJid, { text: '🔴 *Custom Triggers are now OFF!*' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+            if (sub === 'add' || sub === 'set') {
+              const pipeIdx = rest.indexOf('|');
+              if (pipeIdx === -1) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ *Format ghalat hai!*\n\n👉 Sahi tareeqa:\n\`${config.prefix}trigger add salam | Walaikum Assalam bhai!\`\n\`${config.prefix}trigger add easypaisa | 03267004137 (Kaleem)\`` },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+              const kw = rest.slice(0, pipeIdx).trim().toLowerCase();
+              const rep = rest.slice(pipeIdx + 1).trim();
+              if (!kw || !rep) {
+                await sock.sendMessage(remoteJid, { text: '⚠️ Keyword aur reply dono likhna zaroori hai!' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              customTriggersMap.set(kw, rep);
+              saveCustomTriggers();
+              await sock.sendMessage(
+                remoteJid,
+                { text: `✅ *Trigger Saved!*\n\n🔑 *Keyword:* \`${kw}\`\n💬 *Auto-Reply:* ${rep}\n📊 *Total Triggers:* ${customTriggersMap.size}` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+            if (sub === 'del' || sub === 'delete' || sub === 'remove' || sub === 'rm') {
+              const kw = rest.trim().toLowerCase();
+              if (!kw || !customTriggersMap.has(kw)) {
+                await sock.sendMessage(remoteJid, { text: `⚠️ Keyword \`${kw || '?'}\` nahi mila! \`.trigger list\` se check karein.` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              customTriggersMap.delete(kw);
+              saveCustomTriggers();
+              await sock.sendMessage(remoteJid, { text: `🗑️ Trigger \`${kw}\` delete kar diya gaya hai.` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+            if (sub === 'clear') {
+              customTriggersMap.clear();
+              saveCustomTriggers();
+              await sock.sendMessage(remoteJid, { text: '🗑️ Tamam custom triggers clear kar diye gaye hain.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+            if (sub === 'list' || !sub) {
+              if (customTriggersMap.size === 0) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚡ *Custom Triggers (${config.triggersEnabled ? '🟢 ON' : '🔴 OFF'})*\n\nAbhi koi trigger saved nahi hai.\n\n👉 *Add karne ke liye:*\n\`${config.prefix}trigger add salam | Walaikum Assalam!\`\n\`${config.prefix}trigger del salam\`\n\`${config.prefix}trigger on / off\`` },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+              const items = Array.from(customTriggersMap.entries()).map(([k, v], i) => `*${i + 1}.* \`${k}\` ➔ ${v.length > 50 ? v.slice(0, 50) + '...' : v}`);
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚡ *SAVED TRIGGERS* (${config.triggersEnabled ? '🟢 ON' : '🔴 OFF'})\n\n${items.join('\n')}\n\n👉 Add: \`${config.prefix}trigger add word | reply\`\n👉 Delete: \`${config.prefix}trigger del word\`` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+          }
+
           // 🥷 .stealth on / off (Full Invisible Mode: Hide Online + Hide Last Seen + No Blue Ticks)
           if (command === 'stealth' || command === 'invisible' || command === 'hidelastseen') {
             if (param === 'on' || param === '1') {
@@ -2746,6 +2853,8 @@ async function startBot() {
 └──────────────────────────────
 
 ┌── ⚙️ *REACTIONS & SYSTEM* ──────
+│ • \`${p}trigger add word | reply\` ➔ Auto-Reply Shortcut ⚡
+│ • \`${p}trigger list / del / on / off\`
 │ • \`${p}react on / off\` ➔ Master Auto-React
 │ • \`${p}react own / group / private on / off\`
 │ • \`${p}owner on / off\` ➔ Strict Owner Lock 🔒
@@ -2758,6 +2867,7 @@ async function startBot() {
 • 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
 • 🟢 Always Online: ${config.alwaysOnline ? '🟢 ON' : '🔴 OFF'}
 • 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
+• ⚡ Custom Triggers: ${config.triggersEnabled ? `🟢 ON (${customTriggersMap.size})` : '🔴 OFF'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
 • 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}
 • ⚡ Auto-React: ${config.autoReact ? '🟢 ON' : '🔴 OFF'}`;
@@ -2794,6 +2904,20 @@ async function startBot() {
             }).catch((e) => {
               console.error('Reaction error:', e?.message || e);
             });
+          }
+        }
+
+        // ---------------- ⚡ 4. CUSTOM KEYWORD AUTO-TRIGGERS (0ms EXACT REPLY) ----------------
+        if (!isFromMe && !usedPrefix && trimmedText && config.triggersEnabled && customTriggersMap.size > 0) {
+          const lowerMsg = trimmedText.toLowerCase();
+          for (const [kw, replyText] of customTriggersMap.entries()) {
+            const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const matched = lowerMsg === kw || new RegExp(`(^|\\s)${escaped}(\\s|[?!.,]|$)`, 'i').test(lowerMsg);
+            if (matched) {
+              await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg }).catch(() => {});
+              console.log(`⚡ [TRIGGER FIRED] "${kw}" -> ${remoteJid}`);
+              break;
+            }
           }
         }
       }
