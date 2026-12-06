@@ -1336,7 +1336,10 @@ app.get('/session', (req, res) => {
 });
 
 // ---------------- 🔄 RESTORE SESSION FROM CLOUD ENVIRONMENT VARIABLE ----------------
+let ignoreEnvSession = false;
+
 function restoreSessionFromEnv() {
+  if (ignoreEnvSession) return;
   const sessionData = process.env.SESSION_DATA || process.env.SESSION_ID;
   if (!sessionData || !sessionData.trim()) return;
 
@@ -1457,7 +1460,8 @@ async function startBot() {
         console.log(`❌ Connection closed. Reason: ${statusCode}.`);
 
         if (isLoggedOut) {
-          console.log('🔄 [401 LOGGED OUT] Purging invalid session to generate fresh QR...');
+          ignoreEnvSession = true;
+          console.log('🔄 [401 LOGGED OUT] Purging invalid session & disabling expired env SESSION_DATA to generate fresh QR...');
           try {
             const authDir = path.resolve(__dirname, 'auth_info_baileys');
             if (fs.existsSync(authDir)) {
