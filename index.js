@@ -10,6 +10,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   downloadContentFromMessage,
   downloadMediaMessage
 } from '@whiskeysockets/baileys';
@@ -1404,7 +1405,21 @@ async function startBot() {
     restoreSessionFromEnv();
 
     const { state, saveCreds } = await useMultiFileAuthState(path.resolve(__dirname, 'auth_info_baileys'));
-    const { version, isLatest } = await fetchLatestBaileysVersion();
+    let version = [2, 3000, 1057620564];
+    let isLatest = false;
+    try {
+      const waInfo = await fetchLatestWaWebVersion();
+      if (waInfo?.version && waInfo.isLatest) {
+        version = waInfo.version;
+        isLatest = true;
+      } else {
+        const bInfo = await fetchLatestBaileysVersion();
+        if (bInfo?.version && bInfo.isLatest) {
+          version = bInfo.version;
+          isLatest = true;
+        }
+      }
+    } catch (e) {}
     console.log(`⚡ Using WA v${version.join('.')}, isLatest: ${isLatest}`);
 
     sock = makeWASocket({
