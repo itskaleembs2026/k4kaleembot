@@ -1563,7 +1563,7 @@ async function startBot() {
           }
 
           await sock.sendMessage(callerJid, {
-            text: `Sorry, abhi call receive nahi kar sakta — please text message chhor dein! 🙏\n\n— *Kaleem*`
+            text: `Please leave a text. I'll reply soon.`
           }).catch(() => {});
         }
       } catch (e) {}
