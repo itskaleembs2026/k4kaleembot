@@ -2664,9 +2664,8 @@ async function startBot() {
               activeLoopsMap.clear();
               await sock.sendMessage(
                 remoteJid,
-                { text: stopped > 0 ? `🛑 *Loop Stopped!* (${stopped} active loop cancelled)` : 'ℹ️ Abhi koi loop chal nahi raha.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
+                { text: stopped > 0 ? `🛑 *Loop Stopped!* (${stopped} active loop cancelled)` : 'ℹ️ Abhi koi loop chal nahi raha.' }
+              ).catch((e) => console.error('Loop stop send err:', e?.message));
               continue;
             }
 
@@ -2675,28 +2674,30 @@ async function startBot() {
                 remoteJid,
                 {
                   text: `🔁 *LOOP COMMAND USAGE*\n\n` +
-                        `1. Current chat mein:\n   \`${config.prefix}loop "How are You?" 10\`\n` +
-                        `2. Kisi specific number par:\n   \`${config.prefix}loop 923xxxxxxxxx "How are You?" 10\`\n` +
+                        `1. Isi chat mein:\n   \`${config.prefix}loop "How are You?" 10\`\n` +
+                        `2. Kisi number par (03xx ya 923xx):\n   \`${config.prefix}loop 03261985790 "How are You?" 10\`\n` +
                         `3. Kisi @mention par:\n   \`${config.prefix}loop @user "How are You?" 10\`\n` +
-                        `4. Chal raha loop rokne ke liye:\n   \`${config.prefix}loop stop\`\n\n` +
+                        `4. Loop rokne ke liye:\n   \`${config.prefix}loop stop\`\n\n` +
                         `_(Safe Limit: Max 20 messages | 1 sec delay)_`
-                },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
+                }
+              ).catch((e) => console.error('Loop usage send err:', e?.message));
               continue;
             }
 
             try {
               const ctx = getContextInfo(msg.message);
               const mentionedJid = ctx?.mentionedJid?.[0] || null;
-              let working = restRaw;
+              let working = restRaw.replace(/^@\s+/, '@'); // allow ".loop @ 923..."
               let targetJid = remoteJid;
               let mentionTarget = null;
 
-              // Check if first token is a @mention or phone number (10-15 digits)
-              const firstTokenMatch = working.match(/^(@?\d{10,15})\s+([\s\S]+)$/);
+              // Check if first token is a @mention or phone number (+92..., 92..., 03...)
+              const firstTokenMatch = working.match(/^([@+]?\d[\d-]{9,16})\s+([\s\S]+)$/);
               if (firstTokenMatch) {
-                const digits = firstTokenMatch[1].replace(/\D/g, '');
+                let digits = firstTokenMatch[1].replace(/\D/g, '');
+                if (digits.startsWith('0') && digits.length === 11) {
+                  digits = '92' + digits.slice(1); // Auto-convert 03xxxxxxxxx -> 923xxxxxxxxx
+                }
                 if (mentionedJid && !isGroup) {
                   targetJid = mentionedJid;
                 } else if (mentionedJid && isGroup) {
@@ -2738,16 +2739,13 @@ async function startBot() {
               if (!loopMsg || !count || count < 1) {
                 await sock.sendMessage(
                   remoteJid,
-                  { text: `⚠️ Format sahi likhein!\nExample: \`${config.prefix}loop "How are You?" 10\` ya \`${config.prefix}loop 923xxxxxxxxx "How are You?" 10\`` },
-                  isFromMe ? undefined : { quoted: msg }
-                ).catch(() => {});
+                  { text: `⚠️ Format sahi likhein!\nExample: \`${config.prefix}loop "How are You?" 10\` ya \`${config.prefix}loop 03261985790 "How are You?" 10\`` }
+                ).catch((e) => console.error('Loop format err:', e?.message));
                 continue;
               }
 
               const MAX_LOOP = 20;
-              if (count > MAX_LOOP) {
-                count = MAX_LOOP;
-              }
+              if (count > MAX_LOOP) count = MAX_LOOP;
 
               const loopId = `${remoteJid}_${Date.now()}`;
               const loopState = { cancelled: false };
@@ -2758,11 +2756,18 @@ async function startBot() {
                 : loopMsg;
               const mentions = mentionTarget ? [mentionTarget] : [];
 
+              if (targetJid !== remoteJid) {
+                await sock.sendMessage(remoteJid, {
+                  text: `🔁 *Loop Started!* Sending *${count}x* to *${extractCleanNumber(targetJid) || targetJid}* (1s delay)...`
+                }).catch(() => {});
+              }
+
               (async () => {
                 try {
                   for (let i = 0; i < count; i++) {
                     if (loopState.cancelled || !sock) break;
-                    await sock.sendMessage(targetJid, { text: sendText, mentions }).catch(() => {});
+                    await sock.sendMessage(targetJid, { text: sendText, mentions })
+                      .catch((e) => console.error(`⚠️ [LOOP SEND ERR #${i + 1}]:`, e?.message || e));
                     if (i < count - 1 && !loopState.cancelled) {
                       await new Promise(r => setTimeout(r, 1000));
                     }
@@ -2773,7 +2778,8 @@ async function startBot() {
               })();
               console.log(`🔁 [LOOP STARTED] ${count}x "${loopMsg}" -> ${targetJid} (1s delay)`);
             } catch (loopErr) {
-              await sock.sendMessage(remoteJid, { text: `❌ Loop error: ${loopErr?.message || 'Unknown'}` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              console.error('Loop handler error:', loopErr?.message || loopErr);
+              await sock.sendMessage(remoteJid, { text: `❌ Loop error: ${loopErr?.message || 'Unknown'}` }).catch(() => {});
             }
             continue;
           }
