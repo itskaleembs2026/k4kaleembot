@@ -406,6 +406,27 @@ function saveCustomTriggers() {
 }
 loadCustomTriggers();
 
+// ---------------- ✅ PERSONAL WHATSAPP TO-DO LIST (.todo) ----------------
+const TODOS_FILE = path.resolve(__dirname, 'todos.json');
+let todoList = []; // Array of { text, done, createdAt }
+
+function loadTodos() {
+  try {
+    if (fs.existsSync(TODOS_FILE)) {
+      const data = JSON.parse(fs.readFileSync(TODOS_FILE, 'utf8'));
+      if (Array.isArray(data)) todoList = data;
+      console.log(`✅ [TODO] Loaded ${todoList.length} tasks`);
+    }
+  } catch (e) {}
+}
+
+function saveTodos() {
+  try {
+    fs.writeFileSync(TODOS_FILE, JSON.stringify(todoList, null, 2), 'utf8');
+  } catch (e) {}
+}
+loadTodos();
+
 // ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
@@ -2652,6 +2673,117 @@ async function startBot() {
             continue;
           }
 
+          // ✅ .todo (Personal WhatsApp To-Do List: add | list | done | undone | del | clear)
+          if (command === 'todo' || command === 'todos' || command === 'task' || command === 'tasks') {
+            const sub = (args[1] || '').toLowerCase();
+            const rest = rawCommand.slice(command.length).trim().slice(sub.length).trim();
+
+            if (sub === 'add' || sub === 'new') {
+              if (!rest) {
+                await sock.sendMessage(remoteJid, { text: `⚠️ Task likhein! Example: \`${config.prefix}todo add Math quiz\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              todoList.push({ text: rest, done: false, createdAt: Date.now() });
+              saveTodos();
+              await sock.sendMessage(
+                remoteJid,
+                { text: `✅ *Task Added (#${todoList.length}):*\n⬜ ${rest}\n\n👉 List dekhne ke liye: \`${config.prefix}todo list\`` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            if (sub === 'done' || sub === 'complete' || sub === 'tick') {
+              const idx = parseInt(rest, 10) - 1;
+              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
+                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo done 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              todoList[idx].done = true;
+              saveTodos();
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🎉 *Task #${idx + 1} Completed!*\n✅ ~${todoList[idx].text}~` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            if (sub === 'undone' || sub === 'undo') {
+              const idx = parseInt(rest, 10) - 1;
+              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
+                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo undone 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              todoList[idx].done = false;
+              saveTodos();
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🔄 *Task #${idx + 1} marked pending:*\n⬜ ${todoList[idx].text}` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            if (sub === 'del' || sub === 'delete' || sub === 'remove' || sub === 'rm') {
+              const idx = parseInt(rest, 10) - 1;
+              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
+                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo del 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+              const removed = todoList.splice(idx, 1)[0];
+              saveTodos();
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🗑️ *Task Deleted:* ${removed.text}` },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            if (sub === 'clear') {
+              if (rest.toLowerCase() === 'all') {
+                todoList = [];
+                saveTodos();
+                await sock.sendMessage(remoteJid, { text: '🗑️ Poori To-Do list clear kar di gayi hai.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              } else {
+                const before = todoList.length;
+                todoList = todoList.filter(t => !t.done);
+                saveTodos();
+                const cleared = before - todoList.length;
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: cleared > 0 ? `🧹 ${cleared} completed tasks remove kar diye gaye hain.` : `ℹ️ Koi completed task nahi tha. Poori list delete karne ke liye \`${config.prefix}todo clear all\` likhein.` },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+              }
+              continue;
+            }
+
+            // Default: .todo or .todo list
+            if (todoList.length === 0) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `✅ *PERSONAL TO-DO LIST*\n\nAbhi koi task saved nahi hai.\n\n👉 *Commands:*\n• \`${config.prefix}todo add Math quiz\`\n• \`${config.prefix}todo list\`\n• \`${config.prefix}todo done 1\`\n• \`${config.prefix}todo del 1\`\n• \`${config.prefix}todo clear\` / \`clear all\``
+                },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            const doneCount = todoList.filter(t => t.done).length;
+            const lines = todoList.map((t, i) => `*${i + 1}.* ${t.done ? `✅ ~${t.text}~` : `⬜ ${t.text}`}`);
+            await sock.sendMessage(
+              remoteJid,
+              {
+                text: `✅ *PERSONAL TO-DO LIST* (${doneCount}/${todoList.length} Done)\n\n${lines.join('\n')}\n\n👉 Done: \`${config.prefix}todo done 1\` | Del: \`${config.prefix}todo del 1\` | Add: \`${config.prefix}todo add ...\``
+              },
+              isFromMe ? undefined : { quoted: msg }
+            ).catch(() => {});
+            continue;
+          }
+
           // 🔁 .loop (Repeat Message with 1s Delay | Safe Max 20 | .loop stop)
           if (command === 'loop' || command === 'repeat') {
             const restRaw = rawCommand.slice(command.length).trim();
@@ -3114,6 +3246,7 @@ async function startBot() {
 └──────────────────────────────
 
 ┌── ⚙️ *REACTIONS & SYSTEM* ──────
+│ • \`${p}todo add / list / done / del\` ➔ To-Do List ✅
 │ • \`${p}loop "msg" 10\` / \`${p}loop stop\` ➔ Repeat (1s) 🔁
 │ • \`${p}trigger add word | reply\` ➔ Auto-Reply Shortcut ⚡
 │ • \`${p}trigger list / del / on / off\`
