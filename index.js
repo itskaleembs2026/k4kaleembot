@@ -410,6 +410,7 @@ loadCustomTriggers();
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
 const recentCallRejectMap = new Map(); // callerJid -> timestamp
+const activeLoopsMap = new Map(); // loopId -> { cancelled: boolean }
 
 function cacheIncomingStatus(msg) {
   try {
@@ -2651,6 +2652,132 @@ async function startBot() {
             continue;
           }
 
+          // 🔁 .loop (Repeat Message with 1s Delay | Safe Max 20 | .loop stop)
+          if (command === 'loop' || command === 'repeat') {
+            const restRaw = rawCommand.slice(command.length).trim();
+            if (param === 'stop' || param === 'cancel' || param === 'off') {
+              let stopped = 0;
+              for (const state of activeLoopsMap.values()) {
+                state.cancelled = true;
+                stopped++;
+              }
+              activeLoopsMap.clear();
+              await sock.sendMessage(
+                remoteJid,
+                { text: stopped > 0 ? `🛑 *Loop Stopped!* (${stopped} active loop cancelled)` : 'ℹ️ Abhi koi loop chal nahi raha.' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            if (!restRaw) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🔁 *LOOP COMMAND USAGE*\n\n` +
+                        `1. Current chat mein:\n   \`${config.prefix}loop "How are You?" 10\`\n` +
+                        `2. Kisi specific number par:\n   \`${config.prefix}loop 923xxxxxxxxx "How are You?" 10\`\n` +
+                        `3. Kisi @mention par:\n   \`${config.prefix}loop @user "How are You?" 10\`\n` +
+                        `4. Chal raha loop rokne ke liye:\n   \`${config.prefix}loop stop\`\n\n` +
+                        `_(Safe Limit: Max 20 messages | 1 sec delay)_`
+                },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            try {
+              const ctx = getContextInfo(msg.message);
+              const mentionedJid = ctx?.mentionedJid?.[0] || null;
+              let working = restRaw;
+              let targetJid = remoteJid;
+              let mentionTarget = null;
+
+              // Check if first token is a @mention or phone number (10-15 digits)
+              const firstTokenMatch = working.match(/^(@?\d{10,15})\s+([\s\S]+)$/);
+              if (firstTokenMatch) {
+                const digits = firstTokenMatch[1].replace(/\D/g, '');
+                if (mentionedJid && !isGroup) {
+                  targetJid = mentionedJid;
+                } else if (mentionedJid && isGroup) {
+                  targetJid = remoteJid;
+                  mentionTarget = mentionedJid;
+                } else {
+                  targetJid = `${digits}@s.whatsapp.net`;
+                }
+                working = firstTokenMatch[2].trim();
+              } else if (mentionedJid) {
+                if (isGroup) {
+                  targetJid = remoteJid;
+                  mentionTarget = mentionedJid;
+                } else {
+                  targetJid = mentionedJid;
+                }
+                working = working.replace(/@\S+\s*/, '').trim();
+              }
+
+              // Parse message & count: supports `"msg" 10`, `10 msg`, or `msg 10`
+              let loopMsg = '';
+              let count = 0;
+
+              const quotedEnd = working.match(/^["'“”]([\s\S]+?)["'“”]\s+(\d+)$/);
+              const numStart = working.match(/^(\d+)\s+["'“”]?([\s\S]+?)["'“”]?$/);
+              const numEnd = working.match(/^([\s\S]+?)\s+(\d+)$/);
+
+              if (quotedEnd) {
+                loopMsg = quotedEnd[1].trim();
+                count = parseInt(quotedEnd[2], 10);
+              } else if (numStart) {
+                count = parseInt(numStart[1], 10);
+                loopMsg = numStart[2].trim();
+              } else if (numEnd) {
+                loopMsg = numEnd[1].replace(/^["'“”]|["'“”]$/g, '').trim();
+                count = parseInt(numEnd[2], 10);
+              }
+
+              if (!loopMsg || !count || count < 1) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Format sahi likhein!\nExample: \`${config.prefix}loop "How are You?" 10\` ya \`${config.prefix}loop 923xxxxxxxxx "How are You?" 10\`` },
+                  isFromMe ? undefined : { quoted: msg }
+                ).catch(() => {});
+                continue;
+              }
+
+              const MAX_LOOP = 20;
+              if (count > MAX_LOOP) {
+                count = MAX_LOOP;
+              }
+
+              const loopId = `${remoteJid}_${Date.now()}`;
+              const loopState = { cancelled: false };
+              activeLoopsMap.set(loopId, loopState);
+
+              const sendText = mentionTarget
+                ? `@${extractCleanNumber(mentionTarget)} ${loopMsg}`
+                : loopMsg;
+              const mentions = mentionTarget ? [mentionTarget] : [];
+
+              (async () => {
+                try {
+                  for (let i = 0; i < count; i++) {
+                    if (loopState.cancelled || !sock) break;
+                    await sock.sendMessage(targetJid, { text: sendText, mentions }).catch(() => {});
+                    if (i < count - 1 && !loopState.cancelled) {
+                      await new Promise(r => setTimeout(r, 1000));
+                    }
+                  }
+                } finally {
+                  activeLoopsMap.delete(loopId);
+                }
+              })();
+              console.log(`🔁 [LOOP STARTED] ${count}x "${loopMsg}" -> ${targetJid} (1s delay)`);
+            } catch (loopErr) {
+              await sock.sendMessage(remoteJid, { text: `❌ Loop error: ${loopErr?.message || 'Unknown'}` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+            }
+            continue;
+          }
+
           // ✏️ .antiedit on / off (Ghost Anti-Edit Shield)
           if (command === 'antiedit' || command === 'editrecovery') {
             if (param === 'on' || param === '1') {
@@ -2981,6 +3108,7 @@ async function startBot() {
 └──────────────────────────────
 
 ┌── ⚙️ *REACTIONS & SYSTEM* ──────
+│ • \`${p}loop "msg" 10\` / \`${p}loop stop\` ➔ Repeat (1s) 🔁
 │ • \`${p}trigger add word | reply\` ➔ Auto-Reply Shortcut ⚡
 │ • \`${p}trigger list / del / on / off\`
 │ • \`${p}react on / off\` ➔ Master Auto-React
