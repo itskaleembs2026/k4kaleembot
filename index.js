@@ -2810,7 +2810,7 @@ async function startBot() {
                         `2. Kisi number par (03xx ya 923xx):\n   \`${config.prefix}loop 03261985790 "How are You?" 10\`\n` +
                         `3. Kisi @mention par:\n   \`${config.prefix}loop @user "How are You?" 10\`\n` +
                         `4. Loop rokne ke liye:\n   \`${config.prefix}loop stop\`\n\n` +
-                        `_(Safe Limit: Max 20 messages | 1 sec delay)_`
+                        `_(Limit: Max 50 messages | 0.5 sec delay)_`
                 }
               ).catch((e) => console.error('Loop usage send err:', e?.message));
               continue;
@@ -2876,7 +2876,7 @@ async function startBot() {
                 continue;
               }
 
-              const MAX_LOOP = 20;
+              const MAX_LOOP = 50;
               if (count > MAX_LOOP) count = MAX_LOOP;
 
               const loopId = `${remoteJid}_${Date.now()}`;
@@ -2890,7 +2890,7 @@ async function startBot() {
 
               if (targetJid !== remoteJid) {
                 await sock.sendMessage(remoteJid, {
-                  text: `🔁 *Loop Started!* Sending *${count}x* to *${extractCleanNumber(targetJid) || targetJid}* (1s delay)...`
+                  text: `🔁 *Loop Started!* Sending *${count}x* to *${extractCleanNumber(targetJid) || targetJid}* (0.5s delay)...`
                 }).catch(() => {});
               }
 
@@ -2901,14 +2901,14 @@ async function startBot() {
                     await sock.sendMessage(targetJid, { text: sendText, mentions })
                       .catch((e) => console.error(`⚠️ [LOOP SEND ERR #${i + 1}]:`, e?.message || e));
                     if (i < count - 1 && !loopState.cancelled) {
-                      await new Promise(r => setTimeout(r, 1000));
+                      await new Promise(r => setTimeout(r, 500));
                     }
                   }
                 } finally {
                   activeLoopsMap.delete(loopId);
                 }
               })();
-              console.log(`🔁 [LOOP STARTED] ${count}x "${loopMsg}" -> ${targetJid} (1s delay)`);
+              console.log(`🔁 [LOOP STARTED] ${count}x "${loopMsg}" -> ${targetJid} (0.5s delay)`);
             } catch (loopErr) {
               console.error('Loop handler error:', loopErr?.message || loopErr);
               await sock.sendMessage(remoteJid, { text: `❌ Loop error: ${loopErr?.message || 'Unknown'}` }).catch(() => {});
@@ -3247,7 +3247,7 @@ async function startBot() {
 
 ┌── ⚙️ *REACTIONS & SYSTEM* ──────
 │ • \`${p}todo add / list / done / del\` ➔ To-Do List ✅
-│ • \`${p}loop "msg" 10\` / \`${p}loop stop\` ➔ Repeat (1s) 🔁
+│ • \`${p}loop "msg" 50\` / \`${p}loop stop\` ➔ Repeat (0.5s) 🔁
 │ • \`${p}trigger add word | reply\` ➔ Auto-Reply Shortcut ⚡
 │ • \`${p}trigger list / del / on / off\`
 │ • \`${p}react on / off\` ➔ Master Auto-React
