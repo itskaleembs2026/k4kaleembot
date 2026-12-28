@@ -6,9 +6,9 @@
   "antiDeleteAuto": true,
   "antiEdit": true,
   "viewOnceAuto": true,
-  "ghostPrivacy": true,
+  "ghostPrivacy": false,
   "stealthMode": false,
-  "antiCall": true,
+  "antiCall": false,
   "triggersEnabled": true,
   "ownerOnlyCommands": true
 }

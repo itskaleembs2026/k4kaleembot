@@ -1529,6 +1529,8 @@ async function startBot() {
           sock.updateReadReceiptsPrivacy('none')
             .then(() => console.log('👻 [GHOST PRIVACY ACTIVE] Read Receipts = none (No Blue Ticks & Hidden Status Seen)'))
             .catch((e) => console.error('⚠️ Could not set ghostPrivacy:', e?.message || e));
+        } else {
+          sock.updateReadReceiptsPrivacy('all').catch(() => {});
         }
         console.log('⚪ [OFFLINE MODE] Always Online removed — bot stays unavailable unless you open WhatsApp');
       }

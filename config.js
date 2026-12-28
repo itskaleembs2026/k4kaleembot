@@ -21,9 +21,9 @@ export const config = {
   antiDeleteAuto: true, // Auto Anti-Delete Shield: Immediately reposts deleted messages so no one can Delete for Everyone!
   antiEdit: true, // Ghost Anti-Edit: Privately logs original + edited messages to Owner DM
   viewOnceAuto: true, // Auto-send view once media to owner privately
-  ghostPrivacy: true, // Hide Blue Ticks on seen messages & Hide Status Seen (Read Receipts = none)
+  ghostPrivacy: false, // Hide Blue Ticks on seen messages & Hide Status Seen (Read Receipts = none)
   stealthMode: false, // Full Invisible Mode: Hide Online & Hide Last Seen (.stealth on/off)
-  antiCall: true, // Auto-reject incoming WhatsApp calls with custom reply
+  antiCall: false, // Auto-reject incoming WhatsApp calls with custom reply
   triggersEnabled: true, // Custom keyword auto-replies (.trigger add word | reply)
   
   // Super Fast / Instant Reaction (0ms delay)
