@@ -2092,25 +2092,31 @@ async function startBot() {
 
               let targetVo = null;
 
-              // STEP 1: If user replied/quoted a specific message, check it first
-              if (quotedMsg) {
-                const extracted = extractAnyMedia(quotedMsg);
-                if (extracted && extracted.media && extracted.type) {
-                  targetVo = {
-                    id: quotedStanzaId || `quoted_${Date.now()}`,
-                    remoteJid,
-                    participant: ctx?.participant || remoteJid,
-                    mediaType: extracted.type,
-                    mediaMessage: extracted.media,
-                    caption: extracted.caption || '',
-                    mimetype: extracted.mimetype,
-                    fileName: extracted.fileName,
-                    ptt: extracted.ptt,
-                    isViewOnce: true
-                  };
+              // STEP 1A: If user replied/quoted a specific message ID, check LIVE MEMORY CACHE first (fastest & has decrypted buffer!)
+              if (quotedStanzaId) {
+                const candidate =
+                  liveMessageStore.get(`${remoteJid}:${quotedStanzaId}`) ||
+                  (cleanChat ? liveMessageStore.get(`${cleanChat}:${quotedStanzaId}`) : null) ||
+                  liveMessageStore.get(quotedStanzaId) ||
+                  (viewOnceByChat.has(remoteJid) ? viewOnceByChat.get(remoteJid).find(e => e.id === quotedStanzaId && e.mediaType) : null) ||
+                  (cleanChat && viewOnceByChat.has(cleanChat) ? viewOnceByChat.get(cleanChat).find(e => e.id === quotedStanzaId && e.mediaType) : null) ||
+                  lastViewOnceMap.get(quotedStanzaId);
+
+                if (candidate && (candidate.mediaType || (candidate.isDeleted && candidate.text))) {
+                  targetVo = candidate;
+                }
+
+                if (!targetVo) {
+                  for (const [k, v] of liveMessageStore.entries()) {
+                    if ((v.id === quotedStanzaId || k.endsWith(`:${quotedStanzaId}`)) && (v.mediaType || v.text)) {
+                      targetVo = v;
+                      break;
+                    }
+                  }
                 }
               }
 
+              // STEP 1B: Check disk cache by quotedStanzaId
               if (!targetVo && quotedStanzaId) {
                 const directFile = [
                   path.join(MEDIA_CACHE_DIR, `${quotedStanzaId}.jpg`),
@@ -2132,26 +2138,22 @@ async function startBot() {
                 }
               }
 
-              if (!targetVo && quotedStanzaId) {
-                const candidate =
-                  liveMessageStore.get(`${remoteJid}:${quotedStanzaId}`) ||
-                  (cleanChat ? liveMessageStore.get(`${cleanChat}:${quotedStanzaId}`) : null) ||
-                  liveMessageStore.get(quotedStanzaId) ||
-                  (viewOnceByChat.has(remoteJid) ? viewOnceByChat.get(remoteJid).find(e => e.id === quotedStanzaId && e.mediaType) : null) ||
-                  (cleanChat && viewOnceByChat.has(cleanChat) ? viewOnceByChat.get(cleanChat).find(e => e.id === quotedStanzaId && e.mediaType) : null) ||
-                  lastViewOnceMap.get(quotedStanzaId);
-
-                if (candidate && candidate.mediaType) {
-                  targetVo = candidate;
-                }
-
-                if (!targetVo) {
-                  for (const [k, v] of liveMessageStore.entries()) {
-                    if ((v.id === quotedStanzaId || k.endsWith(`:${quotedStanzaId}`)) && v.mediaType) {
-                      targetVo = v;
-                      break;
-                    }
-                  }
+              // STEP 1C: Fallback to extracting directly from quotedMsg payload
+              if (!targetVo && quotedMsg) {
+                const extracted = extractAnyMedia(quotedMsg);
+                if (extracted && extracted.media && extracted.type) {
+                  targetVo = {
+                    id: quotedStanzaId || `quoted_${Date.now()}`,
+                    remoteJid,
+                    participant: ctx?.participant || remoteJid,
+                    mediaType: extracted.type,
+                    mediaMessage: extracted.media,
+                    caption: extracted.caption || '',
+                    mimetype: extracted.mimetype,
+                    fileName: extracted.fileName,
+                    ptt: extracted.ptt,
+                    isViewOnce: true
+                  };
                 }
               }
 
