@@ -82,7 +82,6 @@ function loadPersistentSettings() {
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
       if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
       if (typeof data.stealthMode === 'boolean') config.stealthMode = data.stealthMode;
-      if (typeof data.alwaysOnline === 'boolean') config.alwaysOnline = data.alwaysOnline;
       if (typeof data.antiCall === 'boolean') config.antiCall = data.antiCall;
       if (typeof data.triggersEnabled === 'boolean') config.triggersEnabled = data.triggersEnabled;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
@@ -105,7 +104,6 @@ function savePersistentSettings() {
       viewOnceAuto: config.viewOnceAuto ?? true,
       ghostPrivacy: config.ghostPrivacy ?? true,
       stealthMode: config.stealthMode ?? false,
-      alwaysOnline: config.alwaysOnline ?? true,
       antiCall: config.antiCall ?? true,
       triggersEnabled: config.triggersEnabled ?? true,
       ownerOnlyCommands: config.ownerOnlyCommands
@@ -1141,7 +1139,6 @@ app.get('/health', (req, res) => {
       viewOnce: config.viewOnceAuto,
       ghostPrivacy: config.ghostPrivacy,
       stealthMode: config.stealthMode,
-      alwaysOnline: config.alwaysOnline,
       antiCall: config.antiCall,
       triggersEnabled: config.triggersEnabled,
       autoReact: config.autoReact,
@@ -1449,7 +1446,7 @@ async function startBot() {
       logger: pino({ level: 'silent' }),
       auth: state,
       printQRInTerminal: false,
-      markOnlineOnConnect: Boolean(!config.stealthMode && config.alwaysOnline),
+      markOnlineOnConnect: false,
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       syncFullHistory: false,
       generateHighQualityLinkPreview: false,
@@ -1521,9 +1518,9 @@ async function startBot() {
         console.log('✅ WhatsApp Super Bot Pro Connected Successfully!');
         console.log(`👑 Connected Account: ${sock.user?.id?.split(':')[0] || 'User'}`);
         loadViewOnceFromDisk();
+        if (global.alwaysOnlineTimer) clearInterval(global.alwaysOnlineTimer);
+        sock.sendPresenceUpdate('unavailable').catch(() => {});
         if (config.stealthMode) {
-          config.alwaysOnline = false;
-          sock.sendPresenceUpdate('unavailable').catch(() => {});
           sock.updateLastSeenPrivacy('none').catch(() => {});
           sock.updateOnlinePrivacy('match_last_seen').catch(() => {});
           sock.updateReadReceiptsPrivacy('none').catch(() => {});
@@ -1533,16 +1530,7 @@ async function startBot() {
             .then(() => console.log('👻 [GHOST PRIVACY ACTIVE] Read Receipts = none (No Blue Ticks & Hidden Status Seen)'))
             .catch((e) => console.error('⚠️ Could not set ghostPrivacy:', e?.message || e));
         }
-        if (global.alwaysOnlineTimer) clearInterval(global.alwaysOnlineTimer);
-        if (!config.stealthMode && config.alwaysOnline) {
-          sock.sendPresenceUpdate('available').catch(() => {});
-          console.log('🟢 [ALWAYS ONLINE 24/7 ACTIVE] Presence heartbeat started (every 20s)');
-        }
-        global.alwaysOnlineTimer = setInterval(() => {
-          if (!config.stealthMode && config.alwaysOnline && connectedUser && sock) {
-            sock.sendPresenceUpdate('available').catch(() => {});
-          }
-        }, 20000);
+        console.log('⚪ [OFFLINE MODE] Always Online removed — bot stays unavailable unless you open WhatsApp');
       }
     });
 
@@ -3028,7 +3016,6 @@ async function startBot() {
           if (command === 'stealth' || command === 'invisible' || command === 'hidelastseen') {
             if (param === 'on' || param === '1') {
               config.stealthMode = true;
-              config.alwaysOnline = false;
               config.ghostPrivacy = true;
               savePersistentSettings();
               try {
@@ -3060,39 +3047,6 @@ async function startBot() {
               await sock.sendMessage(
                 remoteJid,
                 { text: `🥷 *Stealth Mode Status:* ${config.stealthMode ? '🟢 ON (100% Invisible)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}stealth on\` ➔ Hide Online + Last Seen + Blue Ticks\n👉 \`${config.prefix}stealth off\` ➔ Restore Normal Privacy` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
-          // .online on / off (Always Online 24/7 Presence Toggle)
-          if (command === 'online' || command === 'alwaysonline') {
-            if (param === 'on' || param === '1') {
-              config.alwaysOnline = true;
-              config.stealthMode = false;
-              savePersistentSettings();
-              try { await sock.sendPresenceUpdate('available'); } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '🟢 *Always Online 24/7 is now ON!*\n\nAb aapka WhatsApp hamesha *Online* show karega (har 20s heartbeat active).' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'off' || param === '0') {
-              config.alwaysOnline = false;
-              savePersistentSettings();
-              try { await sock.sendPresenceUpdate('unavailable'); } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '⚪ *Always Online 24/7 is now OFF!*\n\nAb normal Last Seen show hoga.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else {
-              await sock.sendMessage(
-                remoteJid,
-                { text: `🟢 *Always Online 24/7 Status:* ${config.alwaysOnline ? '🟢 ON (Always Online)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}online on\` ➔ Stay Online 24/7\n👉 \`${config.prefix}online off\` ➔ Turn OFF` },
                 isFromMe ? undefined : { quoted: msg }
               ).catch(() => {});
               continue;
@@ -3227,7 +3181,6 @@ async function startBot() {
 ┌── 👻 *GHOST & PRIVACY FLEX* ────
 │ • \`${p}stealth on / off\` ➔ Hide Online & Last Seen 🥷
 │ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
-│ • \`${p}online on / off\` ➔ Always Online 24/7 🟢
 │ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
 └──────────────────────────────
 
@@ -3260,7 +3213,6 @@ async function startBot() {
 📊 *LIVE STATUS:*
 • 🥷 Stealth (Hide Online): ${config.stealthMode ? '🟢 ON' : '🔴 OFF'}
 • 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
-• 🟢 Always Online: ${config.alwaysOnline ? '🟢 ON' : '🔴 OFF'}
 • 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
 • ⚡ Custom Triggers: ${config.triggersEnabled ? `🟢 ON (${customTriggersMap.size})` : '🔴 OFF'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
