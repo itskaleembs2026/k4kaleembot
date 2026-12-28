@@ -375,9 +375,35 @@ async function sendAutoViewOnceToOwner(entry) {
   }
 }
 
-// ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
+// ---------------- 📥 SILENT STATUS CACHE ----------------
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
+
+// ---------------- 🟢 LIVE ONLINE CONTACTS POP-UP TRACKER (DASHBOARD) ----------------
+const knownContactsMap = new Map(); // jid / cleanNumber -> display name
+const subscribedPresenceSet = new Set(); // jids already subscribed via presenceSubscribe
+const currentlyOnlineMap = new Map(); // jid -> { jid, name, phone, state, updatedAt }
+const onlineEventsLog = []; // latest 30 online/typing events for dashboard pop-ups
+let onlineEventSeq = 0;
+
+function rememberContactName(jid, name) {
+  if (!jid || jid.endsWith('@g.us') || jid === 'status@broadcast') return;
+  const clean = extractCleanNumber(jid);
+  const validName = (name && typeof name === 'string' && name.trim() && !/^\d+$/.test(name.trim())) ? name.trim() : null;
+  if (validName) {
+    knownContactsMap.set(jid, validName);
+    if (clean) knownContactsMap.set(clean, validName);
+  }
+  if (sock && connectedUser && !subscribedPresenceSet.has(jid) && subscribedPresenceSet.size < 60) {
+    subscribedPresenceSet.add(jid);
+    sock.presenceSubscribe(jid).catch(() => {});
+  }
+}
+
+function getContactDisplayName(jid) {
+  const clean = extractCleanNumber(jid);
+  return knownContactsMap.get(jid) || (clean ? knownContactsMap.get(clean) : null) || (clean ? `+${clean}` : jid);
+}
 
 function cacheIncomingStatus(msg) {
   try {
@@ -1197,6 +1223,25 @@ app.get('/status', (req, res) => {
   });
 });
 
+// Live Online Contacts & Pop-up Events Endpoint for Web Dashboard
+app.get('/api/online-events', (req, res) => {
+  const now = Date.now();
+  // Expire stale online states older than 90 seconds without refresh
+  const onlineNow = [];
+  for (const [k, v] of currentlyOnlineMap.entries()) {
+    if (now - v.updatedAt > 90000) {
+      currentlyOnlineMap.delete(k);
+    } else if (v.state === 'available' || v.state === 'composing' || v.state === 'recording') {
+      onlineNow.push(v);
+    }
+  }
+  res.json({
+    success: true,
+    onlineNow,
+    events: onlineEventsLog.slice(0, 20)
+  });
+});
+
 // ---------------- 🔑 PERMANENT CLOUD SESSION EXPORTER (/api/session) ----------------
 app.get(['/api/session', '/session.json'], (req, res) => {
   const authDir = path.resolve(__dirname, 'auth_info_baileys');
@@ -1487,6 +1532,72 @@ async function startBot() {
       } catch (err) {}
     });
 
+    // ---------------- 🟢 CONTACTS & LIVE PRESENCE LISTENER (DASHBOARD POP-UP) ----------------
+    sock.ev.on('contacts.upsert', (contacts) => {
+      try {
+        for (const c of contacts) {
+          const name = c.name || c.notify || c.verifiedName;
+          if (c.id) rememberContactName(c.id, name);
+          if (c.lid) rememberContactName(c.lid, name);
+        }
+      } catch (e) {}
+    });
+
+    sock.ev.on('contacts.update', (updates) => {
+      try {
+        for (const c of updates) {
+          const name = c.name || c.notify || c.verifiedName;
+          if (c.id) rememberContactName(c.id, name);
+          if (c.lid) rememberContactName(c.lid, name);
+        }
+      } catch (e) {}
+    });
+
+    sock.ev.on('presence.update', ({ id, presences }) => {
+      try {
+        if (!presences || !id || id.endsWith('@g.us')) return;
+        for (const [pJid, pInfo] of Object.entries(presences)) {
+          const targetJid = pJid || id;
+          const clean = extractCleanNumber(targetJid);
+          // Skip owner's own number
+          if (clean && (clean === '923267004137' || (sock?.user?.id && sock.user.id.includes(clean)))) continue;
+
+          const state = pInfo?.lastKnownPresence;
+          if (!state) continue;
+
+          const prev = currentlyOnlineMap.get(targetJid);
+          const name = getContactDisplayName(targetJid);
+          const now = Date.now();
+
+          if (state === 'available' || state === 'composing' || state === 'recording') {
+            const wasOffline = !prev || prev.state === 'unavailable' || (now - prev.updatedAt > 60000);
+            currentlyOnlineMap.set(targetJid, {
+              jid: targetJid,
+              name,
+              phone: clean || '',
+              state,
+              updatedAt: now
+            });
+            if (wasOffline || (state !== prev?.state && state !== 'available')) {
+              onlineEventSeq += 1;
+              onlineEventsLog.unshift({
+                seq: onlineEventSeq,
+                jid: targetJid,
+                name,
+                phone: clean || '',
+                state,
+                timestamp: now
+              });
+              if (onlineEventsLog.length > 30) onlineEventsLog.pop();
+              console.log(`🟢 [ONLINE POPUP] ${name} is ${state}`);
+            }
+          } else if (state === 'unavailable') {
+            currentlyOnlineMap.delete(targetJid);
+          }
+        }
+      } catch (e) {}
+    });
+
     // ---------------- 👁️ VIEW-ONCE OPENED RECEIPT LISTENER ----------------
     sock.ev.on('message-receipt.update', async (receipts) => {
       try {
@@ -1537,6 +1648,12 @@ async function startBot() {
           const isGroup = remoteJid.endsWith('@g.us');
           const isFromMe = Boolean(msg.key.fromMe);
           const senderJid = msg.key.participant || msg.participant || (!isGroup ? remoteJid : '') || remoteJid;
+
+          // Remember contact name & subscribe to their live online presence for Dashboard pop-ups
+          if (!isGroup && !isFromMe) {
+            rememberContactName(remoteJid, msg.pushName);
+            if (msg.key.remoteJidAlt) rememberContactName(msg.key.remoteJidAlt, msg.pushName);
+          }
 
           const unwrapped = unwrapMessage(msg.message) || {};
           const text = extractText(msg.message);
