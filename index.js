@@ -375,61 +375,10 @@ async function sendAutoViewOnceToOwner(entry) {
   }
 }
 
-// ---------------- ⚡ REACTED MESSAGES DEDUPLICATION CACHE ----------------
-const reactedMessageIds = new Set();
-
-// ---------------- ⚡ CUSTOM KEYWORD TRIGGERS (.trigger) ----------------
-const TRIGGERS_FILE = path.resolve(__dirname, 'triggers.json');
-const customTriggersMap = new Map(); // lowercase keyword -> reply text
-
-function loadCustomTriggers() {
-  try {
-    if (fs.existsSync(TRIGGERS_FILE)) {
-      const data = JSON.parse(fs.readFileSync(TRIGGERS_FILE, 'utf8'));
-      customTriggersMap.clear();
-      for (const [k, v] of Object.entries(data || {})) {
-        if (k && typeof v === 'string') customTriggersMap.set(k.toLowerCase().trim(), v);
-      }
-      console.log(`⚡ [TRIGGERS] Loaded ${customTriggersMap.size} custom keyword triggers`);
-    }
-  } catch (e) {}
-}
-
-function saveCustomTriggers() {
-  try {
-    const obj = {};
-    for (const [k, v] of customTriggersMap.entries()) obj[k] = v;
-    fs.writeFileSync(TRIGGERS_FILE, JSON.stringify(obj, null, 2), 'utf8');
-  } catch (e) {}
-}
-loadCustomTriggers();
-
-// ---------------- ✅ PERSONAL WHATSAPP TO-DO LIST (.todo) ----------------
-const TODOS_FILE = path.resolve(__dirname, 'todos.json');
-let todoList = []; // Array of { text, done, createdAt }
-
-function loadTodos() {
-  try {
-    if (fs.existsSync(TODOS_FILE)) {
-      const data = JSON.parse(fs.readFileSync(TODOS_FILE, 'utf8'));
-      if (Array.isArray(data)) todoList = data;
-      console.log(`✅ [TODO] Loaded ${todoList.length} tasks`);
-    }
-  } catch (e) {}
-}
-
-function saveTodos() {
-  try {
-    fs.writeFileSync(TODOS_FILE, JSON.stringify(todoList, null, 2), 'utf8');
-  } catch (e) {}
-}
-loadTodos();
-
 // ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
 const recentCallRejectMap = new Map(); // callerJid -> timestamp
-const activeLoopsMap = new Map(); // loopId -> { cancelled: boolean }
 
 function cacheIncomingStatus(msg) {
   try {
@@ -2368,92 +2317,6 @@ async function startBot() {
           // ⚙️ 2. BOT SETTINGS & SYSTEM COMMANDS
           // ==========================================
 
-          // .react on / off / status / group / private / own
-          if (command === 'react' || command === 'autoreact') {
-            if (param === 'on' || param === '1') {
-              config.autoReact = true;
-              config.reactInGroups = true;
-              config.reactInPrivate = true;
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                {
-                  text: `╔════════════════════════════╗\n` +
-                        `   ⚡ *AUTO-REACT ACTIVATED* ⚡\n` +
-                        `╚════════════════════════════╝\n\n` +
-                        `• *Master Status:* 🟢 Active (Instant 0ms Latency)\n` +
-                        `• *Private Chats:* 🟢 Enabled\n` +
-                        `• *Group Chats:* 🟢 Enabled\n\n` +
-                        `Bot ab har naye message par random emojis se reaction dega! 😍🔥✨\n\n` +
-                        `💡 _Tip: Apne messages par bhi reaction ke liye: \`${config.prefix}react own on\`_`
-                },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'off' || param === '0') {
-              config.autoReact = false;
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: '🔴 *Auto-React is now OFF!*\n\nBot ab messages par reaction nahi dega.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'own') {
-              const sub = args[2]?.toLowerCase();
-              config.reactToOwnMessages = sub === 'on' || sub === '1' || (sub ? false : !config.reactToOwnMessages);
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `⚡ *React to Own Messages:* ${config.reactToOwnMessages ? '🟢 ON' : '🔴 OFF'}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'group' || param === 'groups') {
-              const sub = args[2]?.toLowerCase();
-              config.reactInGroups = sub === 'on' || sub === '1' || (sub ? false : !config.reactInGroups);
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `⚡ *Auto-React in Groups:* ${config.reactInGroups ? '🟢 ON' : '🔴 OFF'}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'private' || param === 'dm') {
-              const sub = args[2]?.toLowerCase();
-              config.reactInPrivate = sub === 'on' || sub === '1' || (sub ? false : !config.reactInPrivate);
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `⚡ *Auto-React in Private Chats:* ${config.reactInPrivate ? '🟢 ON' : '🔴 OFF'}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else {
-              // Status display
-              await sock.sendMessage(
-                remoteJid,
-                {
-                  text: `╔════════════════════════════╗\n` +
-                        `   ⚡ *AUTO-REACT SETTINGS* ⚡\n` +
-                        `╚════════════════════════════╝\n\n` +
-                        `• *Master Status:* ${config.autoReact ? '🟢 Active' : '🔴 Disabled'}\n` +
-                        `• *Private Chats:* ${config.reactInPrivate ? '🟢 Active' : '🔴 Disabled'}\n` +
-                        `• *Group Chats:* ${config.reactInGroups ? '🟢 Active' : '🔴 Disabled'}\n` +
-                        `• *React to Own Messages:* ${config.reactToOwnMessages ? '🟢 Active' : '🔴 Disabled'}\n\n` +
-                        `👉 *Commands:*\n` +
-                        `• \`${config.prefix}react on\` ➔ Turn ON everywhere\n` +
-                        `• \`${config.prefix}react off\` ➔ Turn OFF\n` +
-                        `• \`${config.prefix}react own on/off\` ➔ React to own messages\n` +
-                        `• \`${config.prefix}react group on/off\` ➔ Groups toggle\n` +
-                        `• \`${config.prefix}react private on/off\` ➔ Private chats toggle`
-                },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
           // 📵 .anticall on / off (Auto Call Reject + Custom Reply)
           if (command === 'anticall' || command === 'callblock') {
             if (param === 'on' || param === '1') {
@@ -2663,249 +2526,6 @@ async function startBot() {
             continue;
           }
 
-          // ✅ .todo (Personal WhatsApp To-Do List: add | list | done | undone | del | clear)
-          if (command === 'todo' || command === 'todos' || command === 'task' || command === 'tasks') {
-            const sub = (args[1] || '').toLowerCase();
-            const rest = rawCommand.slice(command.length).trim().slice(sub.length).trim();
-
-            if (sub === 'add' || sub === 'new') {
-              if (!rest) {
-                await sock.sendMessage(remoteJid, { text: `⚠️ Task likhein! Example: \`${config.prefix}todo add Math quiz\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              todoList.push({ text: rest, done: false, createdAt: Date.now() });
-              saveTodos();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `✅ *Task Added (#${todoList.length}):*\n⬜ ${rest}\n\n👉 List dekhne ke liye: \`${config.prefix}todo list\`` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-
-            if (sub === 'done' || sub === 'complete' || sub === 'tick') {
-              const idx = parseInt(rest, 10) - 1;
-              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
-                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo done 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              todoList[idx].done = true;
-              saveTodos();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `🎉 *Task #${idx + 1} Completed!*\n✅ ~${todoList[idx].text}~` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-
-            if (sub === 'undone' || sub === 'undo') {
-              const idx = parseInt(rest, 10) - 1;
-              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
-                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo undone 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              todoList[idx].done = false;
-              saveTodos();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `🔄 *Task #${idx + 1} marked pending:*\n⬜ ${todoList[idx].text}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-
-            if (sub === 'del' || sub === 'delete' || sub === 'remove' || sub === 'rm') {
-              const idx = parseInt(rest, 10) - 1;
-              if (isNaN(idx) || idx < 0 || idx >= todoList.length) {
-                await sock.sendMessage(remoteJid, { text: `⚠️ Sahi task number likhein! Example: \`${config.prefix}todo del 1\`` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              const removed = todoList.splice(idx, 1)[0];
-              saveTodos();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `🗑️ *Task Deleted:* ${removed.text}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-
-            if (sub === 'clear') {
-              if (rest.toLowerCase() === 'all') {
-                todoList = [];
-                saveTodos();
-                await sock.sendMessage(remoteJid, { text: '🗑️ Poori To-Do list clear kar di gayi hai.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              } else {
-                const before = todoList.length;
-                todoList = todoList.filter(t => !t.done);
-                saveTodos();
-                const cleared = before - todoList.length;
-                await sock.sendMessage(
-                  remoteJid,
-                  { text: cleared > 0 ? `🧹 ${cleared} completed tasks remove kar diye gaye hain.` : `ℹ️ Koi completed task nahi tha. Poori list delete karne ke liye \`${config.prefix}todo clear all\` likhein.` },
-                  isFromMe ? undefined : { quoted: msg }
-                ).catch(() => {});
-              }
-              continue;
-            }
-
-            // Default: .todo or .todo list
-            if (todoList.length === 0) {
-              await sock.sendMessage(
-                remoteJid,
-                {
-                  text: `✅ *PERSONAL TO-DO LIST*\n\nAbhi koi task saved nahi hai.\n\n👉 *Commands:*\n• \`${config.prefix}todo add Math quiz\`\n• \`${config.prefix}todo list\`\n• \`${config.prefix}todo done 1\`\n• \`${config.prefix}todo del 1\`\n• \`${config.prefix}todo clear\` / \`clear all\``
-                },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-
-            const doneCount = todoList.filter(t => t.done).length;
-            const lines = todoList.map((t, i) => `*${i + 1}.* ${t.done ? `✅ ~${t.text}~` : `⬜ ${t.text}`}`);
-            await sock.sendMessage(
-              remoteJid,
-              {
-                text: `✅ *PERSONAL TO-DO LIST* (${doneCount}/${todoList.length} Done)\n\n${lines.join('\n')}\n\n👉 Done: \`${config.prefix}todo done 1\` | Del: \`${config.prefix}todo del 1\` | Add: \`${config.prefix}todo add ...\``
-              },
-              isFromMe ? undefined : { quoted: msg }
-            ).catch(() => {});
-            continue;
-          }
-
-          // 🔁 .loop (Repeat Message with 1s Delay | Safe Max 20 | .loop stop)
-          if (command === 'loop' || command === 'repeat') {
-            const restRaw = rawCommand.slice(command.length).trim();
-            if (param === 'stop' || param === 'cancel' || param === 'off') {
-              let stopped = 0;
-              for (const state of activeLoopsMap.values()) {
-                state.cancelled = true;
-                stopped++;
-              }
-              activeLoopsMap.clear();
-              await sock.sendMessage(
-                remoteJid,
-                { text: stopped > 0 ? `🛑 *Loop Stopped!* (${stopped} active loop cancelled)` : 'ℹ️ Abhi koi loop chal nahi raha.' }
-              ).catch((e) => console.error('Loop stop send err:', e?.message));
-              continue;
-            }
-
-            if (!restRaw) {
-              await sock.sendMessage(
-                remoteJid,
-                {
-                  text: `🔁 *LOOP COMMAND USAGE*\n\n` +
-                        `1. Isi chat mein:\n   \`${config.prefix}loop "How are You?" 10\`\n` +
-                        `2. Kisi number par (03xx ya 923xx):\n   \`${config.prefix}loop 03261985790 "How are You?" 10\`\n` +
-                        `3. Kisi @mention par:\n   \`${config.prefix}loop @user "How are You?" 10\`\n` +
-                        `4. Loop rokne ke liye:\n   \`${config.prefix}loop stop\`\n\n` +
-                        `_(Limit: Max 50 messages | 0.5 sec delay)_`
-                }
-              ).catch((e) => console.error('Loop usage send err:', e?.message));
-              continue;
-            }
-
-            try {
-              const ctx = getContextInfo(msg.message);
-              const mentionedJid = ctx?.mentionedJid?.[0] || null;
-              let working = restRaw.replace(/^@\s+/, '@'); // allow ".loop @ 923..."
-              let targetJid = remoteJid;
-              let mentionTarget = null;
-
-              // Check if first token is a @mention or phone number (+92..., 92..., 03...)
-              const firstTokenMatch = working.match(/^([@+]?\d[\d-]{9,16})\s+([\s\S]+)$/);
-              if (firstTokenMatch) {
-                let digits = firstTokenMatch[1].replace(/\D/g, '');
-                if (digits.startsWith('0') && digits.length === 11) {
-                  digits = '92' + digits.slice(1); // Auto-convert 03xxxxxxxxx -> 923xxxxxxxxx
-                }
-                if (mentionedJid && !isGroup) {
-                  targetJid = mentionedJid;
-                } else if (mentionedJid && isGroup) {
-                  targetJid = remoteJid;
-                  mentionTarget = mentionedJid;
-                } else {
-                  targetJid = `${digits}@s.whatsapp.net`;
-                }
-                working = firstTokenMatch[2].trim();
-              } else if (mentionedJid) {
-                if (isGroup) {
-                  targetJid = remoteJid;
-                  mentionTarget = mentionedJid;
-                } else {
-                  targetJid = mentionedJid;
-                }
-                working = working.replace(/@\S+\s*/, '').trim();
-              }
-
-              // Parse message & count: supports `"msg" 10`, `10 msg`, or `msg 10`
-              let loopMsg = '';
-              let count = 0;
-
-              const quotedEnd = working.match(/^["'“”]([\s\S]+?)["'“”]\s+(\d+)$/);
-              const numStart = working.match(/^(\d+)\s+["'“”]?([\s\S]+?)["'“”]?$/);
-              const numEnd = working.match(/^([\s\S]+?)\s+(\d+)$/);
-
-              if (quotedEnd) {
-                loopMsg = quotedEnd[1].trim();
-                count = parseInt(quotedEnd[2], 10);
-              } else if (numStart) {
-                count = parseInt(numStart[1], 10);
-                loopMsg = numStart[2].trim();
-              } else if (numEnd) {
-                loopMsg = numEnd[1].replace(/^["'“”]|["'“”]$/g, '').trim();
-                count = parseInt(numEnd[2], 10);
-              }
-
-              if (!loopMsg || !count || count < 1) {
-                await sock.sendMessage(
-                  remoteJid,
-                  { text: `⚠️ Format sahi likhein!\nExample: \`${config.prefix}loop "How are You?" 10\` ya \`${config.prefix}loop 03261985790 "How are You?" 10\`` }
-                ).catch((e) => console.error('Loop format err:', e?.message));
-                continue;
-              }
-
-              const MAX_LOOP = 50;
-              if (count > MAX_LOOP) count = MAX_LOOP;
-
-              const loopId = `${remoteJid}_${Date.now()}`;
-              const loopState = { cancelled: false };
-              activeLoopsMap.set(loopId, loopState);
-
-              const sendText = mentionTarget
-                ? `@${extractCleanNumber(mentionTarget)} ${loopMsg}`
-                : loopMsg;
-              const mentions = mentionTarget ? [mentionTarget] : [];
-
-              if (targetJid !== remoteJid) {
-                await sock.sendMessage(remoteJid, {
-                  text: `🔁 *Loop Started!* Sending *${count}x* to *${extractCleanNumber(targetJid) || targetJid}* (0.5s delay)...`
-                }).catch(() => {});
-              }
-
-              (async () => {
-                try {
-                  for (let i = 0; i < count; i++) {
-                    if (loopState.cancelled || !sock) break;
-                    await sock.sendMessage(targetJid, { text: sendText, mentions })
-                      .catch((e) => console.error(`⚠️ [LOOP SEND ERR #${i + 1}]:`, e?.message || e));
-                    if (i < count - 1 && !loopState.cancelled) {
-                      await new Promise(r => setTimeout(r, 500));
-                    }
-                  }
-                } finally {
-                  activeLoopsMap.delete(loopId);
-                }
-              })();
-              console.log(`🔁 [LOOP STARTED] ${count}x "${loopMsg}" -> ${targetJid} (0.5s delay)`);
-            } catch (loopErr) {
-              console.error('Loop handler error:', loopErr?.message || loopErr);
-              await sock.sendMessage(remoteJid, { text: `❌ Loop error: ${loopErr?.message || 'Unknown'}` }).catch(() => {});
-            }
-            continue;
-          }
-
           // ✏️ .antiedit on / off (Ghost Anti-Edit Shield)
           if (command === 'antiedit' || command === 'editrecovery') {
             if (param === 'on' || param === '1') {
@@ -2930,84 +2550,6 @@ async function startBot() {
               await sock.sendMessage(
                 remoteJid,
                 { text: `✏️ *Ghost Anti-Edit Status:* ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}\n\n👉 \`${config.prefix}antiedit on\` ➔ Enable\n👉 \`${config.prefix}antiedit off\` ➔ Disable` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
-          // ⚡ .trigger (Custom Keyword Auto-Replies: add | del | list | on | off | clear)
-          if (command === 'trigger' || command === 'triggers' || command === 'autoreply') {
-            const sub = (args[1] || '').toLowerCase();
-            const rest = rawCommand.slice(command.length).trim().slice(sub.length).trim();
-
-            if (sub === 'on' || sub === '1') {
-              config.triggersEnabled = true;
-              savePersistentSettings();
-              await sock.sendMessage(remoteJid, { text: '⚡ *Custom Triggers are now ON!*\n\nSaved keywords par bot foran aapka exact reply bhejega.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            }
-            if (sub === 'off' || sub === '0') {
-              config.triggersEnabled = false;
-              savePersistentSettings();
-              await sock.sendMessage(remoteJid, { text: '🔴 *Custom Triggers are now OFF!*' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            }
-            if (sub === 'add' || sub === 'set') {
-              const pipeIdx = rest.indexOf('|');
-              if (pipeIdx === -1) {
-                await sock.sendMessage(
-                  remoteJid,
-                  { text: `⚠️ *Format ghalat hai!*\n\n👉 Sahi tareeqa:\n\`${config.prefix}trigger add salam | Walaikum Assalam bhai!\`\n\`${config.prefix}trigger add easypaisa | 03267004137 (Kaleem)\`` },
-                  isFromMe ? undefined : { quoted: msg }
-                ).catch(() => {});
-                continue;
-              }
-              const kw = rest.slice(0, pipeIdx).trim().toLowerCase();
-              const rep = rest.slice(pipeIdx + 1).trim();
-              if (!kw || !rep) {
-                await sock.sendMessage(remoteJid, { text: '⚠️ Keyword aur reply dono likhna zaroori hai!' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              customTriggersMap.set(kw, rep);
-              saveCustomTriggers();
-              await sock.sendMessage(
-                remoteJid,
-                { text: `✅ *Trigger Saved!*\n\n🔑 *Keyword:* \`${kw}\`\n💬 *Auto-Reply:* ${rep}\n📊 *Total Triggers:* ${customTriggersMap.size}` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-            if (sub === 'del' || sub === 'delete' || sub === 'remove' || sub === 'rm') {
-              const kw = rest.trim().toLowerCase();
-              if (!kw || !customTriggersMap.has(kw)) {
-                await sock.sendMessage(remoteJid, { text: `⚠️ Keyword \`${kw || '?'}\` nahi mila! \`.trigger list\` se check karein.` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-                continue;
-              }
-              customTriggersMap.delete(kw);
-              saveCustomTriggers();
-              await sock.sendMessage(remoteJid, { text: `🗑️ Trigger \`${kw}\` delete kar diya gaya hai.` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            }
-            if (sub === 'clear') {
-              customTriggersMap.clear();
-              saveCustomTriggers();
-              await sock.sendMessage(remoteJid, { text: '🗑️ Tamam custom triggers clear kar diye gaye hain.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            }
-            if (sub === 'list' || !sub) {
-              if (customTriggersMap.size === 0) {
-                await sock.sendMessage(
-                  remoteJid,
-                  { text: `⚡ *Custom Triggers (${config.triggersEnabled ? '🟢 ON' : '🔴 OFF'})*\n\nAbhi koi trigger saved nahi hai.\n\n👉 *Add karne ke liye:*\n\`${config.prefix}trigger add salam | Walaikum Assalam!\`\n\`${config.prefix}trigger del salam\`\n\`${config.prefix}trigger on / off\`` },
-                  isFromMe ? undefined : { quoted: msg }
-                ).catch(() => {});
-                continue;
-              }
-              const items = Array.from(customTriggersMap.entries()).map(([k, v], i) => `*${i + 1}.* \`${k}\` ➔ ${v.length > 50 ? v.slice(0, 50) + '...' : v}`);
-              await sock.sendMessage(
-                remoteJid,
-                { text: `⚡ *SAVED TRIGGERS* (${config.triggersEnabled ? '🟢 ON' : '🔴 OFF'})\n\n${items.join('\n')}\n\n👉 Add: \`${config.prefix}trigger add word | reply\`\n👉 Delete: \`${config.prefix}trigger del word\`` },
                 isFromMe ? undefined : { quoted: msg }
               ).catch(() => {});
               continue;
@@ -3098,78 +2640,7 @@ async function startBot() {
             }
           }
 
-          // .owner on / off or .private on / off (Strict Owner Security Toggle)
-          if (command === 'owner' || command === 'private' || command === 'ownersonly') {
-            if (param === 'on' || param === '1') {
-              config.ownerOnlyCommands = true;
-              savePersistentSettings();
-              await sock.sendMessage(remoteJid, { text: '🔒 *Strict Owner-Only Mode is now ON!*\n\nTamam bot commands sirf Bot Owner (Kaleem Khan) use kar sakta hai. 👑' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            } else if (param === 'off' || param === '0') {
-              config.ownerOnlyCommands = false;
-              savePersistentSettings();
-              await sock.sendMessage(remoteJid, { text: '🔓 *Owner-Only Mode is now OFF!*\n\nAb sab users commands use kar sakte hain.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
-              continue;
-            }
-          }
-
-          // .unwarn / .clearwarnings (Owner tool to reset user warnings)
-          if (command === 'unwarn' || command === 'clearwarnings' || command === 'resetwarnings') {
-            const targetNum = query.replace(/\D/g, '');
-            if (targetNum) {
-              userWarningCounts.delete(targetNum);
-              saveUserWarnings();
-              await sock.sendMessage(remoteJid, { text: `✅ User *${targetNum}* ki warnings reset kar di gayi hain.` }, isFromMe ? undefined : { quoted: msg });
-            } else {
-              userWarningCounts.clear();
-              saveUserWarnings();
-              await sock.sendMessage(remoteJid, { text: `✅ Tamam users ki warnings reset kar di gayi hain.` }, isFromMe ? undefined : { quoted: msg });
-            }
-            continue;
-          }
-
-          // .unblock (Owner tool to unblock a user)
-          if (command === 'unblock') {
-            const targetNum = query.replace(/\D/g, '');
-            if (targetNum) {
-              const targetJid = targetNum + '@s.whatsapp.net';
-              try {
-                await sock.updateBlockStatus(targetJid, 'unblock');
-                userWarningCounts.delete(targetNum);
-                saveUserWarnings();
-                await sock.sendMessage(remoteJid, { text: `✅ User *${targetNum}* ko unblock kar diya gaya hai.` }, isFromMe ? undefined : { quoted: msg });
-              } catch (e) {
-                await sock.sendMessage(remoteJid, { text: `❌ Unblock karne mein error: ${e.message}` }, isFromMe ? undefined : { quoted: msg });
-              }
-            } else {
-              await sock.sendMessage(remoteJid, { text: `👉 Format: \`${config.prefix}unblock 923xxxxxxxxx\`` }, isFromMe ? undefined : { quoted: msg });
-            }
-            continue;
-          }
-
-          // .ping (Speed & Stats)
-          if (command === 'ping' || command === 'speed' || command === 'stats') {
-            const uptime = Math.floor((Date.now() - botStartTime) / 1000);
-            const hours = Math.floor(uptime / 3600);
-            const minutes = Math.floor((uptime % 3600) / 60);
-            const seconds = uptime % 60;
-            const memory = (process.memoryUsage().heapUsed / 1024 / 1024).toFixed(2);
-
-            const pingText = `🏓 *PONG! WhatsApp Super Bot Pro*\n\n` +
-              `⚡ *Speed:* Super Fast 0ms Latency\n` +
-              `⏱️ *Uptime:* ${hours}h ${minutes}m ${seconds}s\n` +
-              `💾 *RAM Usage:* ${memory} MB\n` +
-              `📱 *Owner:* 923267004137\n` +
-              `🌐 *Server:* Active & Running 24/7`;
-            try {
-              await sock.sendMessage(remoteJid, { text: pingText }, isFromMe ? undefined : { quoted: msg });
-            } catch (pErr) {
-              await sock.sendMessage(remoteJid, { text: pingText }).catch(() => {});
-            }
-            continue;
-          }
-
-          // 📜 .menu / .help / .dashboard (Ultra Stylish Organized Master Menu)
+          // 📜 .menu / .help / .dashboard (Clean Master Menu)
           if (command === 'help' || command === 'menu' || command === 'commands' || command === 'dashboard') {
             const p = config.prefix;
             const menuText = `╔════════════════════════════╗
@@ -3179,12 +2650,6 @@ async function startBot() {
 👋 *Assalam o Alaikum, ${msg.pushName || 'Friend'}!*
 👤 *Owner:* Kaleem (923267004137)
 🔑 *Prefix:* [ \`${p}\` ]  •  ⚡ *0ms Latency*
-
-┌── 👻 *GHOST & PRIVACY FLEX* ────
-│ • \`${p}stealth on / off\` ➔ Hide Online & Last Seen 🥷
-│ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
-│ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
-└──────────────────────────────
 
 ┌── 📥 *STATUS & MEDIA TOOLS* ────
 │ • \`${p}status list\` ➔ List Recent Silent Statuses
@@ -3200,27 +2665,19 @@ async function startBot() {
 │ • \`${p}antiedit on / off\` ➔ Ghost Anti-Edit Shield ✏️
 └──────────────────────────────
 
-┌── ⚙️ *REACTIONS & SYSTEM* ──────
-│ • \`${p}todo add / list / done / del\` ➔ To-Do List ✅
-│ • \`${p}loop "msg" 50\` / \`${p}loop stop\` ➔ Repeat (0.5s) 🔁
-│ • \`${p}trigger add word | reply\` ➔ Auto-Reply Shortcut ⚡
-│ • \`${p}trigger list / del / on / off\`
-│ • \`${p}react on / off\` ➔ Master Auto-React
-│ • \`${p}react own / group / private on / off\`
-│ • \`${p}owner on / off\` ➔ Strict Owner Lock 🔒
-│ • \`${p}unwarn\` / \`${p}unblock <num>\`
-│ • \`${p}ping\` ➔ Speed, Uptime & RAM Stats
+┌── 👻 *PRIVACY TOGGLES (OFF)* ───
+│ • \`${p}stealth on / off\` ➔ Hide Online & Last Seen 🥷
+│ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
+│ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
 └──────────────────────────────
 
 📊 *LIVE STATUS:*
-• 🥷 Stealth (Hide Online): ${config.stealthMode ? '🟢 ON' : '🔴 OFF'}
-• 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
-• 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}
-• ⚡ Custom Triggers: ${config.triggersEnabled ? `🟢 ON (${customTriggersMap.size})` : '🔴 OFF'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
 • ✏️ Anti-Edit: ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}
 • 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}
-• ⚡ Auto-React: ${config.autoReact ? '🟢 ON' : '🔴 OFF'}`;
+• 🥷 Stealth: ${config.stealthMode ? '🟢 ON' : '🔴 OFF'}
+• 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
+• 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}`;
 
             try {
               await sock.sendMessage(remoteJid, { text: menuText }, isFromMe ? undefined : { quoted: msg });
@@ -3230,45 +2687,6 @@ async function startBot() {
             continue;
           }
 
-        }
-
-        // ---------------- ⚡ SUPER FAST AUTO REACT LOGIC ----------------
-        if (config.autoReact && !reactedMessageIds.has(msg.key.id)) {
-          const shouldReactSender = !isFromMe || (config.reactToOwnMessages && !usedPrefix);
-          const shouldReactChat = (isGroup && config.reactInGroups !== false) || (!isGroup && config.reactInPrivate !== false);
-
-          if (shouldReactSender && shouldReactChat) {
-            reactedMessageIds.add(msg.key.id);
-            if (reactedMessageIds.size > 2000) {
-              const firstKey = reactedMessageIds.values().next().value;
-              reactedMessageIds.delete(firstKey);
-            }
-            const emoji = getRandomEmoji();
-            sock.sendMessage(remoteJid, {
-              react: {
-                text: emoji,
-                key: msg.key
-              }
-            }).then(() => {
-              console.log(`⚡ [REACT] [${emoji}] in ${isGroup ? 'Group' : 'Private'} (${remoteJid})`);
-            }).catch((e) => {
-              console.error('Reaction error:', e?.message || e);
-            });
-          }
-        }
-
-        // ---------------- ⚡ 4. CUSTOM KEYWORD AUTO-TRIGGERS (0ms EXACT REPLY) ----------------
-        if (!isFromMe && !usedPrefix && trimmedText && config.triggersEnabled && customTriggersMap.size > 0) {
-          const lowerMsg = trimmedText.toLowerCase();
-          for (const [kw, replyText] of customTriggersMap.entries()) {
-            const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const matched = lowerMsg === kw || new RegExp(`(^|\\s)${escaped}(\\s|[?!.,]|$)`, 'i').test(lowerMsg);
-            if (matched) {
-              await sock.sendMessage(remoteJid, { text: replyText }, { quoted: msg }).catch(() => {});
-              console.log(`⚡ [TRIGGER FIRED] "${kw}" -> ${remoteJid}`);
-              break;
-            }
-          }
         }
       }
     } catch (err) {

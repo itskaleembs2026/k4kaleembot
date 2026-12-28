@@ -1,14 +1,9 @@
 {
-  "autoReact": false,
-  "reactInGroups": true,
-  "reactInPrivate": true,
-  "reactToOwnMessages": false,
   "antiDeleteAuto": true,
   "antiEdit": true,
   "viewOnceAuto": true,
   "ghostPrivacy": false,
   "stealthMode": false,
   "antiCall": false,
-  "triggersEnabled": true,
   "ownerOnlyCommands": true
 }
