@@ -2,8 +2,5 @@
   "antiDeleteAuto": true,
   "antiEdit": true,
   "viewOnceAuto": true,
-  "ghostPrivacy": false,
-  "stealthMode": false,
-  "antiCall": false,
   "ownerOnlyCommands": true
 }

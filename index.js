@@ -378,7 +378,6 @@ async function sendAutoViewOnceToOwner(entry) {
 // ---------------- 📥 SILENT STATUS CACHE & ANTI-CALL DEDUP ----------------
 const statusHistoryList = []; // Latest 40 statuses (newest first)
 const statusBySender = new Map(); // senderJid / cleanNumber -> latest status array
-const recentCallRejectMap = new Map(); // callerJid -> timestamp
 
 function cacheIncomingStatus(msg) {
   try {
@@ -1469,19 +1468,7 @@ async function startBot() {
         loadViewOnceFromDisk();
         if (global.alwaysOnlineTimer) clearInterval(global.alwaysOnlineTimer);
         sock.sendPresenceUpdate('unavailable').catch(() => {});
-        if (config.stealthMode) {
-          sock.updateLastSeenPrivacy('none').catch(() => {});
-          sock.updateOnlinePrivacy('match_last_seen').catch(() => {});
-          sock.updateReadReceiptsPrivacy('none').catch(() => {});
-          console.log('🥷 [STEALTH MODE ACTIVE] Online = HIDDEN | Last Seen = Nobody | Read Receipts = None');
-        } else if (config.ghostPrivacy) {
-          sock.updateReadReceiptsPrivacy('none')
-            .then(() => console.log('👻 [GHOST PRIVACY ACTIVE] Read Receipts = none (No Blue Ticks & Hidden Status Seen)'))
-            .catch((e) => console.error('⚠️ Could not set ghostPrivacy:', e?.message || e));
-        } else {
-          sock.updateReadReceiptsPrivacy('all').catch(() => {});
-        }
-        console.log('⚪ [OFFLINE MODE] Always Online removed — bot stays unavailable unless you open WhatsApp');
+        console.log('⚪ [OFFLINE MODE] Bot stays unavailable unless you open WhatsApp');
       }
     });
 
@@ -1498,36 +1485,6 @@ async function startBot() {
           }
         }
       } catch (err) {}
-    });
-
-    // ---------------- 📵 AUTO CALL REJECT + CUSTOM REPLY ----------------
-    sock.ev.on('call', async (calls) => {
-      try {
-        if (!config.antiCall) return;
-        for (const call of calls) {
-          if (call.status !== 'offer') continue;
-          const callerJid = call.from || call.chatId;
-          if (!callerJid) continue;
-          try {
-            await sock.rejectCall(call.id, callerJid);
-            console.log(`📵 [ANTI-CALL] Auto-rejected call (${call.isVideo ? 'Video' : 'Voice'}) from ${callerJid}`);
-          } catch (rErr) {
-            console.error('⚠️ [ANTI-CALL] rejectCall error:', rErr?.message || rErr);
-          }
-
-          // Deduplicate strictly per unique call.id so every new call gets rejected + replied
-          if (recentCallRejectMap.has(call.id)) continue;
-          recentCallRejectMap.set(call.id, Date.now());
-          if (recentCallRejectMap.size > 500) {
-            const firstKey = recentCallRejectMap.keys().next().value;
-            recentCallRejectMap.delete(firstKey);
-          }
-
-          await sock.sendMessage(callerJid, {
-            text: `Please leave a text. I'll reply soon.`
-          }).catch(() => {});
-        }
-      } catch (e) {}
     });
 
     // ---------------- 👁️ VIEW-ONCE OPENED RECEIPT LISTENER ----------------
@@ -2317,36 +2274,6 @@ async function startBot() {
           // ⚙️ 2. BOT SETTINGS & SYSTEM COMMANDS
           // ==========================================
 
-          // 📵 .anticall on / off (Auto Call Reject + Custom Reply)
-          if (command === 'anticall' || command === 'callblock') {
-            if (param === 'on' || param === '1') {
-              config.antiCall = true;
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: '📵 *Auto Call Reject is now ON!*\n\nAb koi bhi WhatsApp Voice/Video call karega to bot automatically reject kar ke custom message bhej dega.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'off' || param === '0') {
-              config.antiCall = false;
-              savePersistentSettings();
-              await sock.sendMessage(
-                remoteJid,
-                { text: '📞 *Auto Call Reject is now OFF!*\n\nAb calls normal receive hongi.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else {
-              await sock.sendMessage(
-                remoteJid,
-                { text: `📵 *Auto Call Reject Status:* ${config.antiCall ? '🟢 ON' : '🔴 OFF'}\n\n👉 \`${config.prefix}anticall on\` ➔ Enable Auto-Reject\n👉 \`${config.prefix}anticall off\` ➔ Disable Auto-Reject` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
           // 🖼️ .dp / .getdp / .pp (Instant HD Profile Picture Viewer)
           if (command === 'dp' || command === 'getdp' || command === 'pp' || command === 'profilepic') {
             try {
@@ -2556,90 +2483,6 @@ async function startBot() {
             }
           }
 
-          // 🥷 .stealth on / off (Full Invisible Mode: Hide Online + Hide Last Seen + No Blue Ticks)
-          if (command === 'stealth' || command === 'invisible' || command === 'hidelastseen') {
-            if (param === 'on' || param === '1') {
-              config.stealthMode = true;
-              config.ghostPrivacy = true;
-              savePersistentSettings();
-              try {
-                await sock.sendPresenceUpdate('unavailable');
-                await sock.updateLastSeenPrivacy('none');
-                await sock.updateOnlinePrivacy('match_last_seen');
-                await sock.updateReadReceiptsPrivacy('none');
-              } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '🥷 *Full Stealth Mode is now ON!*\n\n✅ Aapka *Online* kisi ko show nahi hoga\n✅ Aapka *Last Seen* sab se hidden hai (`Nobody`)\n✅ *Blue Ticks* & *Status Seen* bhi hidden hain' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (param === 'off' || param === '0') {
-              config.stealthMode = false;
-              savePersistentSettings();
-              try {
-                await sock.updateLastSeenPrivacy('contacts');
-                await sock.updateOnlinePrivacy('all');
-              } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '🔓 *Stealth Mode is now OFF!*\n\nAb aapka Last Seen (`Contacts`) aur Online normal ho gaya hai.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else {
-              await sock.sendMessage(
-                remoteJid,
-                { text: `🥷 *Stealth Mode Status:* ${config.stealthMode ? '🟢 ON (100% Invisible)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}stealth on\` ➔ Hide Online + Last Seen + Blue Ticks\n👉 \`${config.prefix}stealth off\` ➔ Restore Normal Privacy` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
-          // .ghost on / off or .bluetick off / on (Hide Blue Ticks + Hide Status Seen)
-          if (command === 'ghost' || command === 'bluetick' || command === 'privacy') {
-            const turnHideOn =
-              (command === 'bluetick' && (param === 'off' || param === '0')) ||
-              (command !== 'bluetick' && (param === 'on' || param === '1'));
-            const turnHideOff =
-              (command === 'bluetick' && (param === 'on' || param === '1')) ||
-              (command !== 'bluetick' && (param === 'off' || param === '0'));
-
-            if (turnHideOn) {
-              config.ghostPrivacy = true;
-              savePersistentSettings();
-              try {
-                await sock.updateReadReceiptsPrivacy('none');
-              } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '👻 *Ghost Privacy Mode is now ON!*\n\n✅ Kisi ka message seen karne par **Blue Tick nahi lagega**.\n✅ Kisi ka **Status** dekhne par saamne wale ko pata nahi chalega.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else if (turnHideOff) {
-              config.ghostPrivacy = false;
-              savePersistentSettings();
-              try {
-                await sock.updateReadReceiptsPrivacy('all');
-              } catch (e) {}
-              await sock.sendMessage(
-                remoteJid,
-                { text: '🔵 *Ghost Privacy Mode is now OFF!*\n\nAb normal Blue Ticks aur Status Seen wapis ON ho gaye hain.' },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            } else {
-              await sock.sendMessage(
-                remoteJid,
-                { text: `👻 *Ghost Privacy Status:* ${config.ghostPrivacy ? '🟢 ON (No Blue Ticks & Hidden Status Seen)' : '🔴 OFF (Normal)'}\n\n👉 \`${config.prefix}ghost on\` ➔ Hide Blue Ticks & Status Seen\n👉 \`${config.prefix}ghost off\` ➔ Restore Normal Blue Ticks` },
-                isFromMe ? undefined : { quoted: msg }
-              ).catch(() => {});
-              continue;
-            }
-          }
-
           // 📜 .menu / .help / .dashboard (Clean Master Menu)
           if (command === 'help' || command === 'menu' || command === 'commands' || command === 'dashboard') {
             const p = config.prefix;
@@ -2665,19 +2508,10 @@ async function startBot() {
 │ • \`${p}antiedit on / off\` ➔ Ghost Anti-Edit Shield ✏️
 └──────────────────────────────
 
-┌── 👻 *PRIVACY TOGGLES (OFF)* ───
-│ • \`${p}stealth on / off\` ➔ Hide Online & Last Seen 🥷
-│ • \`${p}ghost on / off\` ➔ No Blue Tick & Hidden Status
-│ • \`${p}anticall on / off\` ➔ Auto Call Reject + Reply 📵
-└──────────────────────────────
-
 📊 *LIVE STATUS:*
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
 • ✏️ Anti-Edit: ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}
-• 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}
-• 🥷 Stealth: ${config.stealthMode ? '🟢 ON' : '🔴 OFF'}
-• 👻 Ghost Privacy: ${config.ghostPrivacy ? '🟢 ON' : '🔴 OFF'}
-• 📵 Auto Call Reject: ${config.antiCall ? '🟢 ON' : '🔴 OFF'}`;
+• 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}`;
 
             try {
               await sock.sendMessage(remoteJid, { text: menuText }, isFromMe ? undefined : { quoted: msg });
