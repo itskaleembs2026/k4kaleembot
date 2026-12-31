@@ -18,8 +18,9 @@ export const config = {
   antiEdit: true, // Ghost Anti-Edit: Privately logs original + edited messages to Owner DM
   viewOnceAuto: true, // Auto-send view once media to owner privately
 
-  // 🧠 DeepSeek Heavy-Task AI (Adaption Labs Gateway - On-Demand via .ds / .ai)
+  // 🧠 DeepSeek Heavy-Task AI (Adaption Labs Gateway - .ai on/off & .ds <task>)
   adaptionApiKey: process.env.ADAPTION_API_KEY || "",
   adaptionBaseUrl: process.env.ADAPTION_BASE_URL || "https://api.prod.adaptionlabs.ai/api/v1",
-  adaptionModel: process.env.ADAPTION_MODEL || "deepseek-v4.1-flash-1017"
+  adaptionModel: process.env.ADAPTION_MODEL || "deepseek-v4.1-flash-1017",
+  aiAutoReply: false // Toggle with .ai on / .ai off (auto-replies to all private chats)
 };

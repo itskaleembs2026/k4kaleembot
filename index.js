@@ -73,19 +73,12 @@ function loadPersistentSettings() {
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (typeof data.autoReact === 'boolean') config.autoReact = data.autoReact;
-      if (typeof data.reactInGroups === 'boolean') config.reactInGroups = data.reactInGroups;
-      if (typeof data.reactInPrivate === 'boolean') config.reactInPrivate = data.reactInPrivate;
-      if (typeof data.reactToOwnMessages === 'boolean') config.reactToOwnMessages = data.reactToOwnMessages;
       if (typeof data.antiDeleteAuto === 'boolean') config.antiDeleteAuto = data.antiDeleteAuto;
       if (typeof data.antiEdit === 'boolean') config.antiEdit = data.antiEdit;
       if (typeof data.viewOnceAuto === 'boolean') config.viewOnceAuto = data.viewOnceAuto;
-      if (typeof data.ghostPrivacy === 'boolean') config.ghostPrivacy = data.ghostPrivacy;
-      if (typeof data.stealthMode === 'boolean') config.stealthMode = data.stealthMode;
-      if (typeof data.antiCall === 'boolean') config.antiCall = data.antiCall;
-      if (typeof data.triggersEnabled === 'boolean') config.triggersEnabled = data.triggersEnabled;
+      if (typeof data.aiAutoReply === 'boolean') config.aiAutoReply = data.aiAutoReply;
       if (typeof data.ownerOnlyCommands === 'boolean') config.ownerOnlyCommands = data.ownerOnlyCommands;
-      console.log('💾 Loaded saved settings from settings.json (React:', config.autoReact, '| Anti-Delete Auto:', config.antiDeleteAuto, '| View-Once Auto:', config.viewOnceAuto, ')');
+      console.log('💾 Loaded saved settings from settings.json (AI Auto-Reply:', config.aiAutoReply, '| Anti-Delete:', config.antiDeleteAuto, '| View-Once:', config.viewOnceAuto, ')');
     }
   } catch (err) {
     console.error('Error loading settings.json:', err.message);
@@ -95,17 +88,10 @@ function loadPersistentSettings() {
 function savePersistentSettings() {
   try {
     const toSave = {
-      autoReact: config.autoReact,
-      reactInGroups: config.reactInGroups ?? true,
-      reactInPrivate: config.reactInPrivate ?? true,
-      reactToOwnMessages: config.reactToOwnMessages ?? false,
-      antiDeleteAuto: config.antiDeleteAuto ?? false,
+      antiDeleteAuto: config.antiDeleteAuto ?? true,
       antiEdit: config.antiEdit ?? true,
       viewOnceAuto: config.viewOnceAuto ?? true,
-      ghostPrivacy: config.ghostPrivacy ?? true,
-      stealthMode: config.stealthMode ?? false,
-      antiCall: config.antiCall ?? true,
-      triggersEnabled: config.triggersEnabled ?? true,
+      aiAutoReply: config.aiAutoReply ?? false,
       ownerOnlyCommands: config.ownerOnlyCommands
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toSave, null, 2), 'utf8');
@@ -2659,9 +2645,29 @@ async function startBot() {
             }
           }
 
-          // 🧠 .ds / .ai / .ask / .deepseek (DeepSeek Heavy-Task Solver via Adaption Labs)
+          // 🧠 .ds / .ai / .ask / .deepseek (DeepSeek Heavy-Task Solver + .ai on/off Auto-Reply)
           if (command === 'ds' || command === 'deepseek' || command === 'ai' || command === 'ask') {
             const promptRaw = rawCommand.slice(command.length).trim();
+            if (param === 'on' || param === '1') {
+              config.aiAutoReply = true;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🟢 *DeepSeek AI Auto-Reply is now ON!*\n\nAb jo bhi private chat mein message karega, DeepSeek usko automatically reply karega! 🧠' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+            if (param === 'off' || param === '0') {
+              config.aiAutoReply = false;
+              savePersistentSettings();
+              await sock.sendMessage(
+                remoteJid,
+                { text: '🔴 *DeepSeek AI Auto-Reply is now OFF!*\n\n(Aap abhi bhi `.ds <task>` ya `.ai <task>` se heavy tasks solve karwa sakte hain.)' },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
             if (param === 'clear' || param === 'reset') {
               deepseekHistoryMap.delete(remoteJid);
               await sock.sendMessage(remoteJid, { text: '🧹 DeepSeek conversation memory is chat ke liye clear kar di gayi hai.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
@@ -2730,6 +2736,7 @@ async function startBot() {
 🔑 *Prefix:* [ \`${p}\` ]  •  ⚡ *0ms Latency*
 
 ┌── 🧠 *DEEPSEEK HEAVY AI* ──────
+│ • \`${p}ai on / off\` ➔ Auto-Reply to Everyone 🟢
 │ • \`${p}ds <task>\` / \`${p}ai <task>\` ➔ Solve Heavy Tasks
 │ • Reply to msg + \`${p}ds <prompt>\` ➔ Analyze / Summarize
 │ • \`${p}ds clear\` ➔ Reset AI Memory
@@ -2750,7 +2757,7 @@ async function startBot() {
 └──────────────────────────────
 
 📊 *LIVE STATUS:*
-• 🧠 DeepSeek Heavy AI: ${config.adaptionApiKey ? '🟢 Ready (.ds / .ai)' : '🔴 No Key'}
+• 🧠 DeepSeek Auto-Reply: ${config.aiAutoReply ? '🟢 ON (All Chats)' : '🔴 OFF (.ai on)'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
 • ✏️ Anti-Edit: ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}
 • 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}`;
@@ -2763,6 +2770,31 @@ async function startBot() {
             continue;
           }
 
+        }
+
+        // ---------------- 🧠 DEEPSEEK AUTO-REPLY TO EVERYONE (.ai on / off) ----------------
+        if (!isFromMe && !usedPrefix && trimmedText && !isGroup && config.aiAutoReply) {
+          try {
+            console.log(`🧠 [DEEPSEEK AUTO-REPLY] Answering ${remoteJid}: "${trimmedText.slice(0, 50)}"`);
+            try { await sock.sendPresenceUpdate('composing', remoteJid); } catch (e) {}
+            const result = await askDeepSeekHeavy(trimmedText, remoteJid);
+            try { await sock.sendPresenceUpdate('paused', remoteJid); } catch (e) {}
+            if (result.ok && result.text) {
+              const chunkSize = 3800;
+              for (let i = 0; i < result.text.length; i += chunkSize) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: result.text.slice(i, i + chunkSize) },
+                  i === 0 ? { quoted: msg } : undefined
+                );
+              }
+              console.log(`🤖 [DEEPSEEK AUTO-REPLY SENT] to ${remoteJid}`);
+            } else if (!result.ok) {
+              console.error(`⚠️ [DEEPSEEK AUTO-REPLY ERR]: ${result.error}`);
+            }
+          } catch (aiErr) {
+            console.error('DeepSeek auto-reply error:', aiErr?.message || aiErr);
+          }
         }
       }
     } catch (err) {

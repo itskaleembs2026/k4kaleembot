@@ -2,5 +2,6 @@
   "antiDeleteAuto": true,
   "antiEdit": true,
   "viewOnceAuto": true,
+  "aiAutoReply": false,
   "ownerOnlyCommands": true
 }
