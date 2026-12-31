@@ -386,6 +386,63 @@ const currentlyOnlineMap = new Map(); // jid -> { jid, name, phone, state, updat
 const onlineEventsLog = []; // latest 30 online/typing events for dashboard pop-ups
 let onlineEventSeq = 0;
 
+// ---------------- 🧠 DEEPSEEK HEAVY-TASK ENGINE (ADAPTION LABS) ----------------
+const deepseekHistoryMap = new Map(); // remoteJid -> [{ role, content }]
+
+async function askDeepSeekHeavy(prompt, remoteJid = '_global_') {
+  const apiKey = config.adaptionApiKey || process.env.ADAPTION_API_KEY;
+  if (!apiKey) return { ok: false, error: 'ADAPTION_API_KEY environment variable set nahi hai.' };
+
+  const baseUrl = (config.adaptionBaseUrl || 'https://api.prod.adaptionlabs.ai/api/v1').replace(/\/$/, '');
+  const model = config.adaptionModel || 'deepseek-v4.1-flash-1017';
+
+  if (!deepseekHistoryMap.has(remoteJid)) deepseekHistoryMap.set(remoteJid, []);
+  const history = deepseekHistoryMap.get(remoteJid);
+
+  const messages = [
+    {
+      role: 'system',
+      content: 'You are DeepSeek Pro Assistant inside Kaleem\'s WhatsApp Bot. Solve heavy tasks thoroughly, accurately, and clearly (coding, math, assignments, writing, analysis, summaries, step-by-step solutions). Match the user\'s language (English, Urdu, or Roman Urdu). Use clean WhatsApp formatting (*bold*, ```code```).'
+    },
+    ...history.slice(-8),
+    { role: 'user', content: prompt }
+  ];
+
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: 2500,
+        temperature: 0.4
+      }),
+      signal: AbortSignal.timeout(60000)
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      return { ok: false, error: `API Error (${res.status}): ${errBody.slice(0, 200)}` };
+    }
+
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content?.trim();
+    if (!content) return { ok: false, error: 'Empty response from DeepSeek.' };
+
+    history.push({ role: 'user', content: prompt });
+    history.push({ role: 'assistant', content });
+    if (history.length > 16) history.splice(0, 2);
+
+    return { ok: true, text: content };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Network timeout' };
+  }
+}
+
 function rememberContactName(jid, name) {
   if (!jid || jid.endsWith('@g.us') || jid === 'status@broadcast') return;
   const clean = extractCleanNumber(jid);
@@ -2602,6 +2659,65 @@ async function startBot() {
             }
           }
 
+          // 🧠 .ds / .ai / .ask / .deepseek (DeepSeek Heavy-Task Solver via Adaption Labs)
+          if (command === 'ds' || command === 'deepseek' || command === 'ai' || command === 'ask') {
+            const promptRaw = rawCommand.slice(command.length).trim();
+            if (param === 'clear' || param === 'reset') {
+              deepseekHistoryMap.delete(remoteJid);
+              await sock.sendMessage(remoteJid, { text: '🧹 DeepSeek conversation memory is chat ke liye clear kar di gayi hai.' }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+              continue;
+            }
+
+            const ctx = getContextInfo(msg.message);
+            const quotedText = ctx?.quotedMessage ? extractText(ctx.quotedMessage).trim() : '';
+            const fullPrompt = quotedText
+              ? (promptRaw ? `${promptRaw}\n\n[Quoted Message]:\n${quotedText}` : quotedText)
+              : promptRaw;
+
+            if (!fullPrompt) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🧠 *DeepSeek Pro (Heavy Tasks)*\n\n` +
+                        `👉 *Usage:*\n` +
+                        `• \`${config.prefix}ds <apna sawal ya heavy task>\`\n` +
+                        `• \`${config.prefix}ai <coding / math / essay / summary>\`\n` +
+                        `• Kisi lambe message par reply kar ke \`${config.prefix}ds summarize\` likhein\n` +
+                        `• Memory reset: \`${config.prefix}ds clear\``
+                },
+                isFromMe ? undefined : { quoted: msg }
+              ).catch(() => {});
+              continue;
+            }
+
+            try {
+              try { await sock.sendPresenceUpdate('composing', remoteJid); } catch (e) {}
+              const result = await askDeepSeekHeavy(fullPrompt, remoteJid);
+              try { await sock.sendPresenceUpdate('paused', remoteJid); } catch (e) {}
+
+              if (!result.ok) {
+                await sock.sendMessage(remoteJid, { text: `❌ *DeepSeek Error:*\n${result.error}` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+                continue;
+              }
+
+              // Split long heavy-task answers cleanly into WhatsApp-safe chunks (<= 3800 chars)
+              const fullAnswer = result.text;
+              const chunkSize = 3800;
+              for (let i = 0; i < fullAnswer.length; i += chunkSize) {
+                const part = fullAnswer.slice(i, i + chunkSize);
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: part },
+                  i === 0 && !isFromMe ? { quoted: msg } : undefined
+                );
+              }
+              console.log(`🧠 [DEEPSEEK HEAVY TASK] Answered (${fullAnswer.length} chars) for ${remoteJid}`);
+            } catch (dsErr) {
+              await sock.sendMessage(remoteJid, { text: `❌ DeepSeek failed: ${dsErr?.message || 'Unknown'}` }, isFromMe ? undefined : { quoted: msg }).catch(() => {});
+            }
+            continue;
+          }
+
           // 📜 .menu / .help / .dashboard (Clean Master Menu)
           if (command === 'help' || command === 'menu' || command === 'commands' || command === 'dashboard') {
             const p = config.prefix;
@@ -2612,6 +2728,12 @@ async function startBot() {
 👋 *Assalam o Alaikum, ${msg.pushName || 'Friend'}!*
 👤 *Owner:* Kaleem (923267004137)
 🔑 *Prefix:* [ \`${p}\` ]  •  ⚡ *0ms Latency*
+
+┌── 🧠 *DEEPSEEK HEAVY AI* ──────
+│ • \`${p}ds <task>\` / \`${p}ai <task>\` ➔ Solve Heavy Tasks
+│ • Reply to msg + \`${p}ds <prompt>\` ➔ Analyze / Summarize
+│ • \`${p}ds clear\` ➔ Reset AI Memory
+└──────────────────────────────
 
 ┌── 📥 *STATUS & MEDIA TOOLS* ────
 │ • \`${p}status list\` ➔ List Recent Silent Statuses
@@ -2628,6 +2750,7 @@ async function startBot() {
 └──────────────────────────────
 
 📊 *LIVE STATUS:*
+• 🧠 DeepSeek Heavy AI: ${config.adaptionApiKey ? '🟢 Ready (.ds / .ai)' : '🔴 No Key'}
 • 🗑️ Anti-Delete: ${config.antiDeleteAuto ? '🟢 ON' : '🔴 OFF'}
 • ✏️ Anti-Edit: ${config.antiEdit ? '🟢 ON' : '🔴 OFF'}
 • 🔓 Auto View-Once: ${config.viewOnceAuto ? '🟢 ON' : '🔴 OFF'}`;

@@ -16,5 +16,10 @@ export const config = {
   // 🗑️ Recovery & Media Settings
   antiDeleteAuto: true, // Auto Anti-Delete Shield: Privately recovers deleted messages to Owner DM
   antiEdit: true, // Ghost Anti-Edit: Privately logs original + edited messages to Owner DM
-  viewOnceAuto: true // Auto-send view once media to owner privately
+  viewOnceAuto: true, // Auto-send view once media to owner privately
+
+  // 🧠 DeepSeek Heavy-Task AI (Adaption Labs Gateway - On-Demand via .ds / .ai)
+  adaptionApiKey: process.env.ADAPTION_API_KEY || "",
+  adaptionBaseUrl: process.env.ADAPTION_BASE_URL || "https://api.prod.adaptionlabs.ai/api/v1",
+  adaptionModel: process.env.ADAPTION_MODEL || "deepseek-v4.1-flash-1017"
 };
